@@ -1,0 +1,354 @@
+/// High-speed zero-allocation CRC-32 (widths `1..=32`) engine: `Crc32`,
+/// streaming `Digest32`, precomputed slicing-by-16 + 4-way parallel paths,
+/// dynamic slicing-by-8 custom path, and `NoTable` bitwise path.
+namespace crc_catalog
+
+// ---------------------------------------------------------------------------
+// Low-Level Slicing-by-8 / Slicing-by-16 / 4-Way Parallel Kernels
+// ---------------------------------------------------------------------------
+
+@inline(always)
+@overflow(wrap)
+priv fn shift32_256(tbl: [[u32; 16]; 8], c: u32) -> u32 {
+    ((tbl[0u64][(c & 0xFu32).to_u64()] ^ tbl[1u64][((c >> 4u32) & 0xFu32).to_u64()])
+        ^ (tbl[2u64][((c >> 8u32) & 0xFu32).to_u64()] ^ tbl[3u64][((c >> 12u32) & 0xFu32).to_u64()]))
+        ^ ((tbl[4u64][((c >> 16u32) & 0xFu32).to_u64()] ^ tbl[5u64][((c >> 20u32) & 0xFu32).to_u64()])
+            ^ (tbl[6u64][((c >> 24u32) & 0xFu32).to_u64()] ^ tbl[7u64][(c >> 28u32).to_u64()]))
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn crc32_step8_t16_ref(t: [[u32; 256]; 16], c: u32, d: [u8], i: u64) -> u32
+    requires i <= d.len && 8u64 <= d.len - i
+{
+    let w: u64 = std.bytes.load_u64_le(d, i) ^ c.to_u64()
+    ((t[7u64][w & 0xFFu64] ^ t[6u64][(w >> 8u64) & 0xFFu64])
+        ^ (t[5u64][(w >> 16u64) & 0xFFu64] ^ t[4u64][(w >> 24u64) & 0xFFu64]))
+        ^ ((t[3u64][(w >> 32u64) & 0xFFu64] ^ t[2u64][(w >> 40u64) & 0xFFu64])
+            ^ (t[1u64][(w >> 48u64) & 0xFFu64] ^ t[0u64][w >> 56u64]))
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn crc32_step16_t16_ref(t: [[u32; 256]; 16], c: u32, d: [u8], i: u64) -> u32
+    requires i <= d.len && 16u64 <= d.len - i
+{
+    let lo: u64 = std.bytes.load_u64_le(d, i) ^ c.to_u64()
+    let hi: u64 = std.bytes.load_u64_le(d, i + 8u64)
+    (((t[15u64][lo & 0xFFu64] ^ t[14u64][(lo >> 8u64) & 0xFFu64])
+        ^ (t[13u64][(lo >> 16u64) & 0xFFu64] ^ t[12u64][(lo >> 24u64) & 0xFFu64]))
+        ^ ((t[11u64][(lo >> 32u64) & 0xFFu64] ^ t[10u64][(lo >> 40u64) & 0xFFu64])
+            ^ (t[9u64][(lo >> 48u64) & 0xFFu64] ^ t[8u64][lo >> 56u64])))
+        ^ (((t[7u64][hi & 0xFFu64] ^ t[6u64][(hi >> 8u64) & 0xFFu64])
+            ^ (t[5u64][(hi >> 16u64) & 0xFFu64] ^ t[4u64][(hi >> 24u64) & 0xFFu64]))
+            ^ ((t[3u64][(hi >> 32u64) & 0xFFu64] ^ t[2u64][(hi >> 40u64) & 0xFFu64])
+                ^ (t[1u64][(hi >> 48u64) & 0xFFu64] ^ t[0u64][hi >> 56u64])))
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn crc32_4x256_ref(t: [[u32; 256]; 16], s: [[u32; 16]; 8], c0_in: u32, d: [u8], at: u64) -> u32
+    requires at <= d.len && 1024u64 <= d.len - at
+{
+    let s0: [u8] = d[at..at + 256u64]
+    let s1: [u8] = d[at + 256u64..at + 512u64]
+    let s2: [u8] = d[at + 512u64..at + 768u64]
+    let s3: [u8] = d[at + 768u64..at + 1024u64]
+    let c0: u32 = c0_in
+    let c1: u32 = 0u32
+    let c2: u32 = 0u32
+    let c3: u32 = 0u32
+    let k: u64 = 0u64
+    while k < 256u64 {
+        c0 = crc32_step8_t16_ref(t, c0, s0, k)
+        c1 = crc32_step8_t16_ref(t, c1, s1, k)
+        c2 = crc32_step8_t16_ref(t, c2, s2, k)
+        c3 = crc32_step8_t16_ref(t, c3, s3, k)
+        k += 8u64
+    }
+    let r1: u32 = c1 ^ shift32_256(s, c0)
+    let r2: u32 = c2 ^ shift32_256(s, r1)
+    c3 ^ shift32_256(s, r2)
+}
+
+@overflow(wrap)
+priv fn update32_t16_ref(t: [[u32; 256]; 16], s: [[u32; 16]; 8], crc_in: u32, bytes: [u8]) -> u32 {
+    let c: u32 = crc_in
+    let n: u64 = bytes.len()
+    let i: u64 = 0u64
+    while n - i >= 1024u64 {
+        c = crc32_4x256_ref(t, s, c, bytes, i)
+        i += 1024u64
+    }
+    while n - i >= 16u64 {
+        c = crc32_step16_t16_ref(t, c, bytes, i)
+        i += 16u64
+    }
+    if n - i >= 8u64 {
+        c = crc32_step8_t16_ref(t, c, bytes, i)
+        i += 8u64
+    }
+    if n - i >= 4u64 {
+        let w: u32 = std.bytes.load_u32_le(bytes, i) ^ c
+        c = (t[3u64][(w & 0xFFu32).to_u64()] ^ t[2u64][((w >> 8u32) & 0xFFu32).to_u64()])
+            ^ (t[1u64][((w >> 16u32) & 0xFFu32).to_u64()] ^ t[0u64][(w >> 24u32).to_u64()])
+        i += 4u64
+    }
+    while i < n {
+        let idx: u64 = ((c ^ bytes[i].to_u32()) & 0xFFu32).to_u64()
+        c = t[0u64][idx] ^ (c >> 8u32)
+        i += 1u64
+    }
+    c
+}
+
+@overflow(wrap)
+priv fn update32_slice8(t: [[u32; 256]; 8], refin: bool, crc_in: u32, bytes: [u8]) -> u32 {
+    let c: u32 = crc_in
+    let n: u64 = bytes.len()
+    let i: u64 = 0u64
+    if refin {
+        while n - i >= 8u64 {
+            let w: u64 = std.bytes.load_u64_le(bytes, i) ^ c.to_u64()
+            c = ((t[7u64][w & 0xFFu64] ^ t[6u64][(w >> 8u64) & 0xFFu64])
+                ^ (t[5u64][(w >> 16u64) & 0xFFu64] ^ t[4u64][(w >> 24u64) & 0xFFu64]))
+                ^ ((t[3u64][(w >> 32u64) & 0xFFu64] ^ t[2u64][(w >> 40u64) & 0xFFu64])
+                    ^ (t[1u64][(w >> 48u64) & 0xFFu64] ^ t[0u64][w >> 56u64]))
+            i += 8u64
+        }
+        while i < n {
+            let idx: u64 = ((c ^ bytes[i].to_u32()) & 0xFFu32).to_u64()
+            c = t[0u64][idx] ^ (c >> 8u32)
+            i += 1u64
+        }
+    } else {
+        while n - i >= 8u64 {
+            let w: u64 = std.bytes.load_u64_le(bytes, i) ^ c.swap_bytes().to_u64()
+            c = ((t[7u64][w & 0xFFu64] ^ t[6u64][(w >> 8u64) & 0xFFu64])
+                ^ (t[5u64][(w >> 16u64) & 0xFFu64] ^ t[4u64][(w >> 24u64) & 0xFFu64]))
+                ^ ((t[3u64][(w >> 32u64) & 0xFFu64] ^ t[2u64][(w >> 40u64) & 0xFFu64])
+                    ^ (t[1u64][(w >> 48u64) & 0xFFu64] ^ t[0u64][w >> 56u64]))
+            i += 8u64
+        }
+        while i < n {
+            let idx: u64 = (((c >> 24u32) ^ bytes[i].to_u32()) & 0xFFu32).to_u64()
+            c = t[0u64][idx] ^ (c << 8u32)
+            i += 1u64
+        }
+    }
+    c
+}
+
+@overflow(wrap)
+priv fn update32_notable(alg: Algorithm32, crc_in: u32, bytes: [u8]) -> u32 {
+    let epoly: u32 = effective_poly32(alg.width, alg.poly, alg.refin)
+    let c: u32 = crc_in
+    let n: u64 = bytes.len()
+    let i: u64 = 0u64
+    if alg.refin {
+        while i < n {
+            let v: u32 = (c ^ bytes[i].to_u32()) & 0xFFu32
+            c = crc32_byte_bits(epoly, true, v) ^ (c >> 8u32)
+            i += 1u64
+        }
+    } else {
+        while i < n {
+            let v: u32 = ((c >> 24u32) ^ bytes[i].to_u32()) & 0xFFu32
+            c = crc32_byte_bits(epoly, false, v) ^ (c << 8u32)
+            i += 1u64
+        }
+    }
+    c
+}
+
+@overflow(wrap)
+priv fn update32_by_fast_id(fast_id: u8, alg: Algorithm32, crc_in: u32, bytes: [u8]) -> u32 {
+    if fast_id == FAST32_ISO_HDLC {
+        return update32_t16_ref(T16_CRC32_ISO_HDLC, S256_CRC32_ISO_HDLC, crc_in, bytes)
+    }
+    if fast_id == FAST32_ISCSI {
+        return update32_t16_ref(T16_CRC32_ISCSI, S256_CRC32_ISCSI, crc_in, bytes)
+    }
+    if bytes.len() < 32u64 {
+        return update32_notable(alg, crc_in, bytes)
+    }
+    let t0: [u32; 256] = make_table32_1(alg.width, alg.poly, alg.refin)
+    let c: u32 = crc_in
+    let n: u64 = bytes.len()
+    let i: u64 = 0u64
+    if alg.refin {
+        while i < n {
+            let idx: u64 = ((c ^ bytes[i].to_u32()) & 0xFFu32).to_u64()
+            c = t0[idx] ^ (c >> 8u32)
+            i += 1u64
+        }
+    } else {
+        while i < n {
+            let idx: u64 = (((c >> 24u32) ^ bytes[i].to_u32()) & 0xFFu32).to_u64()
+            c = t0[idx] ^ (c << 8u32)
+            i += 1u64
+        }
+    }
+    c
+}
+
+// ---------------------------------------------------------------------------
+// Public `Crc32` and Streaming `Digest32`
+// ---------------------------------------------------------------------------
+
+/// CRC-32 (widths `1..=32`) calculator with automatic precomputed slicing-by-16
+/// + 4-way parallel dispatch for hot algorithms (`CRC_32_ISO_HDLC`,
+/// `CRC_32_JAMCRC`, `CRC_32_ISCSI`) and dynamic slicing-by-8 tables for any
+/// custom algorithm. Zero heap allocations.
+pub struct Crc32 {
+    pub algorithm: Algorithm32,
+    priv fast_id: u8,
+    priv table: [[u32; 256]; 8],
+}
+
+/// Zero-allocation streaming CRC-32 digest (`@derive(Copy)`).
+@derive(Copy, Eq, Show)
+pub struct Digest32 {
+    priv algorithm: Algorithm32,
+    priv fast_id: u8,
+    priv value: u32,
+}
+
+/// Construct a `Crc32` calculator for `algorithm` (CTFE `const`-compatible).
+pub fn Crc32.new(algorithm: Algorithm32) -> Crc32 {
+    let fid: u8 = fast_id32(algorithm)
+    let tbl: [[u32; 256]; 8] = if fid != FAST_NONE {
+        [[0u32; 256]; 8]
+    } else {
+        make_table32_8(algorithm.width, algorithm.poly, algorithm.refin)
+    }
+    Crc32 { algorithm: algorithm, fast_id: fid, table: tbl }
+}
+
+/// Fallible constructor validating `1 <= algorithm.width <= 32`.
+pub fn Crc32.try_new(algorithm: Algorithm32) -> Crc32 fails { CrcError } {
+    if !algorithm.is_valid() {
+        fail .InvalidWidth { width: algorithm.width, max_width: 32u8 }
+    }
+    Crc32.new(algorithm)
+}
+
+/// Returns `true` if `c` uses a precomputed compile-time slicing-by-16 table.
+@inline(always)
+pub fn Crc32.is_precomputed(c: Crc32) -> bool {
+    c.fast_id != FAST_NONE
+}
+
+/// Compute the one-shot CRC checksum over `bytes`.
+@inline
+pub fn Crc32.checksum(c: Crc32, bytes: [u8]) -> u32 {
+    let raw: u32 = init_reg32(c.algorithm, c.algorithm.init)
+    let updated: u32 = if c.fast_id == FAST32_ISO_HDLC {
+        update32_t16_ref(T16_CRC32_ISO_HDLC, S256_CRC32_ISO_HDLC, raw, bytes)
+    } else if c.fast_id == FAST32_ISCSI {
+        update32_t16_ref(T16_CRC32_ISCSI, S256_CRC32_ISCSI, raw, bytes)
+    } else {
+        update32_slice8(c.table, c.algorithm.refin, raw, bytes)
+    }
+    finalize_reg32(c.algorithm, updated)
+}
+
+/// Start a streaming `Digest32` initialized with `c.algorithm.init`.
+@inline(always)
+pub fn Crc32.digest(c: Crc32) -> Digest32 {
+    c.digest_with_initial(c.algorithm.init)
+}
+
+/// Start a streaming `Digest32` initialized with a custom `initial` value.
+@inline(always)
+pub fn Crc32.digest_with_initial(c: Crc32, initial: u32) -> Digest32 {
+    Digest32 {
+        algorithm: c.algorithm,
+        fast_id: c.fast_id,
+        value: init_reg32(c.algorithm, initial),
+    }
+}
+
+/// Combine two checksums `crc1 = c.checksum(a)` and `crc2 = c.checksum(b)`
+/// where `len2 = b.len()`.
+@inline
+pub fn Crc32.combine(c: Crc32, crc1: u32, crc2: u32, len2: u64) -> u32 {
+    combine32(c.algorithm, crc1, crc2, len2)
+}
+
+/// Return the lane-0 256-entry byte lookup table for `c`.
+pub fn Crc32.table0(c: Crc32) -> [u32; 256] {
+    if c.fast_id == FAST32_ISO_HDLC {
+        return T16_CRC32_ISO_HDLC[0u64]
+    }
+    if c.fast_id == FAST32_ISCSI {
+        return T16_CRC32_ISCSI[0u64]
+    }
+    c.table[0u64]
+}
+
+/// Feed `bytes` into `d` (zero heap allocations).
+@inline
+pub fn Digest32.update(mut d: Digest32, bytes: [u8]) {
+    d.value = update32_by_fast_id(d.fast_id, d.algorithm, d.value, bytes)
+}
+
+/// Feed `bytes` into `d` using `c`'s prebuilt table.
+@inline
+pub fn Digest32.update_with(mut d: Digest32, c: Crc32, bytes: [u8]) {
+    if c.fast_id == FAST32_ISO_HDLC {
+        d.value = update32_t16_ref(T16_CRC32_ISO_HDLC, S256_CRC32_ISO_HDLC, d.value, bytes)
+    } else if c.fast_id == FAST32_ISCSI {
+        d.value = update32_t16_ref(T16_CRC32_ISCSI, S256_CRC32_ISCSI, d.value, bytes)
+    } else {
+        d.value = update32_slice8(c.table, c.algorithm.refin, d.value, bytes)
+    }
+}
+
+/// Finalize `d` without mutating `d`.
+@inline(always)
+pub fn Digest32.finalize(d: Digest32) -> u32 {
+    finalize_reg32(d.algorithm, d.value)
+}
+
+/// Reset `d` back to `d.algorithm.init`.
+@inline(always)
+pub fn Digest32.reset(mut d: Digest32) {
+    d.value = init_reg32(d.algorithm, d.algorithm.init)
+}
+
+/// Reset `d` to a custom initial value.
+@inline(always)
+pub fn Digest32.reset_with_initial(mut d: Digest32, initial: u32) {
+    d.value = init_reg32(d.algorithm, initial)
+}
+
+/// Inspect the `Algorithm32` associated with `d`.
+@inline(always)
+pub fn Digest32.algorithm(d: Digest32) -> Algorithm32 {
+    d.algorithm
+}
+
+// ---------------------------------------------------------------------------
+// Direct One-Shot & NoTable Convenience Helpers
+// ---------------------------------------------------------------------------
+
+/// Compute a CRC-32 without any lookup table (exact parity with `crc::NoTable`).
+pub fn checksum32_notable(alg: Algorithm32, bytes: [u8]) -> u32 {
+    let raw: u32 = init_reg32(alg, alg.init)
+    finalize_reg32(alg, update32_notable(alg, raw, bytes))
+}
+
+/// Direct one-shot `CRC-32/ISO-HDLC` (IEEE / Ethernet / ZIP / PNG) using
+/// precomputed slicing-by-16 + 4-way parallel tables.
+@inline
+pub fn crc32_ieee(bytes: [u8]) -> u32 {
+    update32_t16_ref(T16_CRC32_ISO_HDLC, S256_CRC32_ISO_HDLC, 0xFFFF_FFFFu32, bytes) ^ 0xFFFF_FFFFu32
+}
+
+/// Direct one-shot `CRC-32/ISCSI` (Castagnoli / CRC-32C) using precomputed
+/// slicing-by-16 + 4-way parallel tables.
+@inline
+pub fn crc32_iscsi(bytes: [u8]) -> u32 {
+    update32_t16_ref(T16_CRC32_ISCSI, S256_CRC32_ISCSI, 0xFFFF_FFFFu32, bytes) ^ 0xFFFF_FFFFu32
+}

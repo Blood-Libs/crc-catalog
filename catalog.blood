@@ -1,0 +1,295 @@
+/// Complete RevEng Catalogue of Parametrised CRC Algorithms (`crc-catalog 2.4.0`
+/// + `CRC_64_NVME`), covering all 112 official 3..=64-bit algorithms, common
+/// industry aliases, and polynomial constants.
+///
+/// Every constant matches Greg Cook's Catalogue of Parametrised CRC Algorithms
+/// (`https://reveng.sourceforge.io/crc-catalogue/all.htm`) and `crc-catalog 2.4.0`
+/// bit-for-bit, verified against both `check` (on `"123456789"`) and `residue`.
+namespace crc_catalog
+
+// ---------------------------------------------------------------------------
+// Polynomial Constants (parity with `crc_catalog::poly`)
+// ---------------------------------------------------------------------------
+
+pub const POLY_CRC_16: u16 = 0x8005u16
+pub const POLY_CRC_16_IBM: u16 = POLY_CRC_16
+pub const POLY_CRC_16_ANSI: u16 = POLY_CRC_16
+pub const POLY_CRC_32: u32 = 0x04c1_1db7u32
+pub const POLY_IEEE_802_3: u32 = POLY_CRC_32
+
+// ---------------------------------------------------------------------------
+// CRC-3 .. CRC-8 Catalog (35 algorithms, `Algorithm8`)
+// ---------------------------------------------------------------------------
+
+pub const CRC_3_GSM: Algorithm8 = Algorithm8 { width: 3u8, poly: 0x03u8, init: 0x00u8, refin: false, refout: false, xorout: 0x07u8, check: 0x04u8, residue: 0x02u8 }
+pub const CRC_3_ROHC: Algorithm8 = Algorithm8 { width: 3u8, poly: 0x03u8, init: 0x07u8, refin: true, refout: true, xorout: 0x00u8, check: 0x06u8, residue: 0x00u8 }
+pub const CRC_4_G_704: Algorithm8 = Algorithm8 { width: 4u8, poly: 0x03u8, init: 0x00u8, refin: true, refout: true, xorout: 0x00u8, check: 0x07u8, residue: 0x00u8 }
+pub const CRC_4_INTERLAKEN: Algorithm8 = Algorithm8 { width: 4u8, poly: 0x03u8, init: 0x0fu8, refin: false, refout: false, xorout: 0x0fu8, check: 0x0bu8, residue: 0x02u8 }
+pub const CRC_5_EPC_C1G2: Algorithm8 = Algorithm8 { width: 5u8, poly: 0x09u8, init: 0x09u8, refin: false, refout: false, xorout: 0x00u8, check: 0x00u8, residue: 0x00u8 }
+pub const CRC_5_G_704: Algorithm8 = Algorithm8 { width: 5u8, poly: 0x15u8, init: 0x00u8, refin: true, refout: true, xorout: 0x00u8, check: 0x07u8, residue: 0x00u8 }
+pub const CRC_5_USB: Algorithm8 = Algorithm8 { width: 5u8, poly: 0x05u8, init: 0x1fu8, refin: true, refout: true, xorout: 0x1fu8, check: 0x19u8, residue: 0x06u8 }
+pub const CRC_6_CDMA2000_A: Algorithm8 = Algorithm8 { width: 6u8, poly: 0x27u8, init: 0x3fu8, refin: false, refout: false, xorout: 0x00u8, check: 0x0du8, residue: 0x00u8 }
+pub const CRC_6_CDMA2000_B: Algorithm8 = Algorithm8 { width: 6u8, poly: 0x07u8, init: 0x3fu8, refin: false, refout: false, xorout: 0x00u8, check: 0x3bu8, residue: 0x00u8 }
+pub const CRC_6_DARC: Algorithm8 = Algorithm8 { width: 6u8, poly: 0x19u8, init: 0x00u8, refin: true, refout: true, xorout: 0x00u8, check: 0x26u8, residue: 0x00u8 }
+pub const CRC_6_G_704: Algorithm8 = Algorithm8 { width: 6u8, poly: 0x03u8, init: 0x00u8, refin: true, refout: true, xorout: 0x00u8, check: 0x06u8, residue: 0x00u8 }
+pub const CRC_6_GSM: Algorithm8 = Algorithm8 { width: 6u8, poly: 0x2fu8, init: 0x00u8, refin: false, refout: false, xorout: 0x3fu8, check: 0x13u8, residue: 0x3au8 }
+pub const CRC_7_MMC: Algorithm8 = Algorithm8 { width: 7u8, poly: 0x09u8, init: 0x00u8, refin: false, refout: false, xorout: 0x00u8, check: 0x75u8, residue: 0x00u8 }
+pub const CRC_7_ROHC: Algorithm8 = Algorithm8 { width: 7u8, poly: 0x4fu8, init: 0x7fu8, refin: true, refout: true, xorout: 0x00u8, check: 0x53u8, residue: 0x00u8 }
+pub const CRC_7_UMTS: Algorithm8 = Algorithm8 { width: 7u8, poly: 0x45u8, init: 0x00u8, refin: false, refout: false, xorout: 0x00u8, check: 0x61u8, residue: 0x00u8 }
+pub const CRC_8_AUTOSAR: Algorithm8 = Algorithm8 { width: 8u8, poly: 0x2fu8, init: 0xffu8, refin: false, refout: false, xorout: 0xffu8, check: 0xdfu8, residue: 0x42u8 }
+pub const CRC_8_BLUETOOTH: Algorithm8 = Algorithm8 { width: 8u8, poly: 0xa7u8, init: 0x00u8, refin: true, refout: true, xorout: 0x00u8, check: 0x26u8, residue: 0x00u8 }
+pub const CRC_8_CDMA2000: Algorithm8 = Algorithm8 { width: 8u8, poly: 0x9bu8, init: 0xffu8, refin: false, refout: false, xorout: 0x00u8, check: 0xdau8, residue: 0x00u8 }
+pub const CRC_8_DARC: Algorithm8 = Algorithm8 { width: 8u8, poly: 0x39u8, init: 0x00u8, refin: true, refout: true, xorout: 0x00u8, check: 0x15u8, residue: 0x00u8 }
+pub const CRC_8_DVB_S2: Algorithm8 = Algorithm8 { width: 8u8, poly: 0xd5u8, init: 0x00u8, refin: false, refout: false, xorout: 0x00u8, check: 0xbcu8, residue: 0x00u8 }
+pub const CRC_8_GSM_A: Algorithm8 = Algorithm8 { width: 8u8, poly: 0x1du8, init: 0x00u8, refin: false, refout: false, xorout: 0x00u8, check: 0x37u8, residue: 0x00u8 }
+pub const CRC_8_GSM_B: Algorithm8 = Algorithm8 { width: 8u8, poly: 0x49u8, init: 0x00u8, refin: false, refout: false, xorout: 0xffu8, check: 0x94u8, residue: 0x53u8 }
+pub const CRC_8_HITAG: Algorithm8 = Algorithm8 { width: 8u8, poly: 0x1du8, init: 0xffu8, refin: false, refout: false, xorout: 0x00u8, check: 0xb4u8, residue: 0x00u8 }
+pub const CRC_8_I_432_1: Algorithm8 = Algorithm8 { width: 8u8, poly: 0x07u8, init: 0x00u8, refin: false, refout: false, xorout: 0x55u8, check: 0xa1u8, residue: 0xacu8 }
+pub const CRC_8_I_CODE: Algorithm8 = Algorithm8 { width: 8u8, poly: 0x1du8, init: 0xfdu8, refin: false, refout: false, xorout: 0x00u8, check: 0x7eu8, residue: 0x00u8 }
+pub const CRC_8_LTE: Algorithm8 = Algorithm8 { width: 8u8, poly: 0x9bu8, init: 0x00u8, refin: false, refout: false, xorout: 0x00u8, check: 0xeau8, residue: 0x00u8 }
+pub const CRC_8_MAXIM_DOW: Algorithm8 = Algorithm8 { width: 8u8, poly: 0x31u8, init: 0x00u8, refin: true, refout: true, xorout: 0x00u8, check: 0xa1u8, residue: 0x00u8 }
+pub const CRC_8_MIFARE_MAD: Algorithm8 = Algorithm8 { width: 8u8, poly: 0x1du8, init: 0xc7u8, refin: false, refout: false, xorout: 0x00u8, check: 0x99u8, residue: 0x00u8 }
+pub const CRC_8_NRSC_5: Algorithm8 = Algorithm8 { width: 8u8, poly: 0x31u8, init: 0xffu8, refin: false, refout: false, xorout: 0x00u8, check: 0xf7u8, residue: 0x00u8 }
+pub const CRC_8_OPENSAFETY: Algorithm8 = Algorithm8 { width: 8u8, poly: 0x2fu8, init: 0x00u8, refin: false, refout: false, xorout: 0x00u8, check: 0x3eu8, residue: 0x00u8 }
+pub const CRC_8_ROHC: Algorithm8 = Algorithm8 { width: 8u8, poly: 0x07u8, init: 0xffu8, refin: true, refout: true, xorout: 0x00u8, check: 0xd0u8, residue: 0x00u8 }
+pub const CRC_8_SAE_J1850: Algorithm8 = Algorithm8 { width: 8u8, poly: 0x1du8, init: 0xffu8, refin: false, refout: false, xorout: 0xffu8, check: 0x4bu8, residue: 0xc4u8 }
+pub const CRC_8_SMBUS: Algorithm8 = Algorithm8 { width: 8u8, poly: 0x07u8, init: 0x00u8, refin: false, refout: false, xorout: 0x00u8, check: 0xf4u8, residue: 0x00u8 }
+pub const CRC_8_TECH_3250: Algorithm8 = Algorithm8 { width: 8u8, poly: 0x1du8, init: 0xffu8, refin: true, refout: true, xorout: 0x00u8, check: 0x97u8, residue: 0x00u8 }
+pub const CRC_8_WCDMA: Algorithm8 = Algorithm8 { width: 8u8, poly: 0x9bu8, init: 0x00u8, refin: true, refout: true, xorout: 0x00u8, check: 0x25u8, residue: 0x00u8 }
+
+// ---------------------------------------------------------------------------
+// CRC-10 .. CRC-16 Catalog (45 algorithms, `Algorithm16`)
+// ---------------------------------------------------------------------------
+
+pub const CRC_10_ATM: Algorithm16 = Algorithm16 { width: 10u8, poly: 0x0233u16, init: 0x0000u16, refin: false, refout: false, xorout: 0x0000u16, check: 0x0199u16, residue: 0x0000u16 }
+pub const CRC_10_CDMA2000: Algorithm16 = Algorithm16 { width: 10u8, poly: 0x03d9u16, init: 0x03ffu16, refin: false, refout: false, xorout: 0x0000u16, check: 0x0233u16, residue: 0x0000u16 }
+pub const CRC_10_GSM: Algorithm16 = Algorithm16 { width: 10u8, poly: 0x0175u16, init: 0x0000u16, refin: false, refout: false, xorout: 0x03ffu16, check: 0x012au16, residue: 0x00c6u16 }
+pub const CRC_11_FLEXRAY: Algorithm16 = Algorithm16 { width: 11u8, poly: 0x0385u16, init: 0x001au16, refin: false, refout: false, xorout: 0x0000u16, check: 0x05a3u16, residue: 0x0000u16 }
+pub const CRC_11_UMTS: Algorithm16 = Algorithm16 { width: 11u8, poly: 0x0307u16, init: 0x0000u16, refin: false, refout: false, xorout: 0x0000u16, check: 0x0061u16, residue: 0x0000u16 }
+pub const CRC_12_CDMA2000: Algorithm16 = Algorithm16 { width: 12u8, poly: 0x0f13u16, init: 0x0fffu16, refin: false, refout: false, xorout: 0x0000u16, check: 0x0d4du16, residue: 0x0000u16 }
+pub const CRC_12_DECT: Algorithm16 = Algorithm16 { width: 12u8, poly: 0x080fu16, init: 0x0000u16, refin: false, refout: false, xorout: 0x0000u16, check: 0x0f5bu16, residue: 0x0000u16 }
+pub const CRC_12_GSM: Algorithm16 = Algorithm16 { width: 12u8, poly: 0x0d31u16, init: 0x0000u16, refin: false, refout: false, xorout: 0x0fffu16, check: 0x0b34u16, residue: 0x0178u16 }
+pub const CRC_12_UMTS: Algorithm16 = Algorithm16 { width: 12u8, poly: 0x080fu16, init: 0x0000u16, refin: false, refout: true, xorout: 0x0000u16, check: 0x0dafu16, residue: 0x0000u16 }
+pub const CRC_13_BBC: Algorithm16 = Algorithm16 { width: 13u8, poly: 0x1cf5u16, init: 0x0000u16, refin: false, refout: false, xorout: 0x0000u16, check: 0x04fau16, residue: 0x0000u16 }
+pub const CRC_14_DARC: Algorithm16 = Algorithm16 { width: 14u8, poly: 0x0805u16, init: 0x0000u16, refin: true, refout: true, xorout: 0x0000u16, check: 0x082du16, residue: 0x0000u16 }
+pub const CRC_14_GSM: Algorithm16 = Algorithm16 { width: 14u8, poly: 0x202du16, init: 0x0000u16, refin: false, refout: false, xorout: 0x3fffu16, check: 0x30aeu16, residue: 0x031eu16 }
+pub const CRC_15_CAN: Algorithm16 = Algorithm16 { width: 15u8, poly: 0x4599u16, init: 0x0000u16, refin: false, refout: false, xorout: 0x0000u16, check: 0x059eu16, residue: 0x0000u16 }
+pub const CRC_15_MPT1327: Algorithm16 = Algorithm16 { width: 15u8, poly: 0x6815u16, init: 0x0000u16, refin: false, refout: false, xorout: 0x0001u16, check: 0x2566u16, residue: 0x6815u16 }
+pub const CRC_16_ARC: Algorithm16 = Algorithm16 { width: 16u8, poly: 0x8005u16, init: 0x0000u16, refin: true, refout: true, xorout: 0x0000u16, check: 0xbb3du16, residue: 0x0000u16 }
+pub const CRC_16_CDMA2000: Algorithm16 = Algorithm16 { width: 16u8, poly: 0xc867u16, init: 0xffffu16, refin: false, refout: false, xorout: 0x0000u16, check: 0x4c06u16, residue: 0x0000u16 }
+pub const CRC_16_CMS: Algorithm16 = Algorithm16 { width: 16u8, poly: 0x8005u16, init: 0xffffu16, refin: false, refout: false, xorout: 0x0000u16, check: 0xaee7u16, residue: 0x0000u16 }
+pub const CRC_16_DDS_110: Algorithm16 = Algorithm16 { width: 16u8, poly: 0x8005u16, init: 0x800du16, refin: false, refout: false, xorout: 0x0000u16, check: 0x9ecfu16, residue: 0x0000u16 }
+pub const CRC_16_DECT_R: Algorithm16 = Algorithm16 { width: 16u8, poly: 0x0589u16, init: 0x0000u16, refin: false, refout: false, xorout: 0x0001u16, check: 0x007eu16, residue: 0x0589u16 }
+pub const CRC_16_DECT_X: Algorithm16 = Algorithm16 { width: 16u8, poly: 0x0589u16, init: 0x0000u16, refin: false, refout: false, xorout: 0x0000u16, check: 0x007fu16, residue: 0x0000u16 }
+pub const CRC_16_DNP: Algorithm16 = Algorithm16 { width: 16u8, poly: 0x3d65u16, init: 0x0000u16, refin: true, refout: true, xorout: 0xffffu16, check: 0xea82u16, residue: 0x66c5u16 }
+pub const CRC_16_EN_13757: Algorithm16 = Algorithm16 { width: 16u8, poly: 0x3d65u16, init: 0x0000u16, refin: false, refout: false, xorout: 0xffffu16, check: 0xc2b7u16, residue: 0xa366u16 }
+pub const CRC_16_GENIBUS: Algorithm16 = Algorithm16 { width: 16u8, poly: 0x1021u16, init: 0xffffu16, refin: false, refout: false, xorout: 0xffffu16, check: 0xd64eu16, residue: 0x1d0fu16 }
+pub const CRC_16_GSM: Algorithm16 = Algorithm16 { width: 16u8, poly: 0x1021u16, init: 0x0000u16, refin: false, refout: false, xorout: 0xffffu16, check: 0xce3cu16, residue: 0x1d0fu16 }
+pub const CRC_16_IBM_3740: Algorithm16 = Algorithm16 { width: 16u8, poly: 0x1021u16, init: 0xffffu16, refin: false, refout: false, xorout: 0x0000u16, check: 0x29b1u16, residue: 0x0000u16 }
+pub const CRC_16_IBM_SDLC: Algorithm16 = Algorithm16 { width: 16u8, poly: 0x1021u16, init: 0xffffu16, refin: true, refout: true, xorout: 0xffffu16, check: 0x906eu16, residue: 0xf0b8u16 }
+pub const CRC_16_ISO_IEC_14443_3_A: Algorithm16 = Algorithm16 { width: 16u8, poly: 0x1021u16, init: 0xc6c6u16, refin: true, refout: true, xorout: 0x0000u16, check: 0xbf05u16, residue: 0x0000u16 }
+pub const CRC_16_KERMIT: Algorithm16 = Algorithm16 { width: 16u8, poly: 0x1021u16, init: 0x0000u16, refin: true, refout: true, xorout: 0x0000u16, check: 0x2189u16, residue: 0x0000u16 }
+pub const CRC_16_LJ1200: Algorithm16 = Algorithm16 { width: 16u8, poly: 0x6f63u16, init: 0x0000u16, refin: false, refout: false, xorout: 0x0000u16, check: 0xbdf4u16, residue: 0x0000u16 }
+pub const CRC_16_M17: Algorithm16 = Algorithm16 { width: 16u8, poly: 0x5935u16, init: 0xffffu16, refin: false, refout: false, xorout: 0x0000u16, check: 0x772bu16, residue: 0x0000u16 }
+pub const CRC_16_MAXIM_DOW: Algorithm16 = Algorithm16 { width: 16u8, poly: 0x8005u16, init: 0x0000u16, refin: true, refout: true, xorout: 0xffffu16, check: 0x44c2u16, residue: 0xb001u16 }
+pub const CRC_16_MCRF4XX: Algorithm16 = Algorithm16 { width: 16u8, poly: 0x1021u16, init: 0xffffu16, refin: true, refout: true, xorout: 0x0000u16, check: 0x6f91u16, residue: 0x0000u16 }
+pub const CRC_16_MODBUS: Algorithm16 = Algorithm16 { width: 16u8, poly: 0x8005u16, init: 0xffffu16, refin: true, refout: true, xorout: 0x0000u16, check: 0x4b37u16, residue: 0x0000u16 }
+pub const CRC_16_NRSC_5: Algorithm16 = Algorithm16 { width: 16u8, poly: 0x080bu16, init: 0xffffu16, refin: true, refout: true, xorout: 0x0000u16, check: 0xa066u16, residue: 0x0000u16 }
+pub const CRC_16_OPENSAFETY_A: Algorithm16 = Algorithm16 { width: 16u8, poly: 0x5935u16, init: 0x0000u16, refin: false, refout: false, xorout: 0x0000u16, check: 0x5d38u16, residue: 0x0000u16 }
+pub const CRC_16_OPENSAFETY_B: Algorithm16 = Algorithm16 { width: 16u8, poly: 0x755bu16, init: 0x0000u16, refin: false, refout: false, xorout: 0x0000u16, check: 0x20feu16, residue: 0x0000u16 }
+pub const CRC_16_PROFIBUS: Algorithm16 = Algorithm16 { width: 16u8, poly: 0x1dcfu16, init: 0xffffu16, refin: false, refout: false, xorout: 0xffffu16, check: 0xa819u16, residue: 0xe394u16 }
+pub const CRC_16_RIELLO: Algorithm16 = Algorithm16 { width: 16u8, poly: 0x1021u16, init: 0xb2aau16, refin: true, refout: true, xorout: 0x0000u16, check: 0x63d0u16, residue: 0x0000u16 }
+pub const CRC_16_SPI_FUJITSU: Algorithm16 = Algorithm16 { width: 16u8, poly: 0x1021u16, init: 0x1d0fu16, refin: false, refout: false, xorout: 0x0000u16, check: 0xe5ccu16, residue: 0x0000u16 }
+pub const CRC_16_T10_DIF: Algorithm16 = Algorithm16 { width: 16u8, poly: 0x8bb7u16, init: 0x0000u16, refin: false, refout: false, xorout: 0x0000u16, check: 0xd0dbu16, residue: 0x0000u16 }
+pub const CRC_16_TELEDISK: Algorithm16 = Algorithm16 { width: 16u8, poly: 0xa097u16, init: 0x0000u16, refin: false, refout: false, xorout: 0x0000u16, check: 0x0fb3u16, residue: 0x0000u16 }
+pub const CRC_16_TMS37157: Algorithm16 = Algorithm16 { width: 16u8, poly: 0x1021u16, init: 0x89ecu16, refin: true, refout: true, xorout: 0x0000u16, check: 0x26b1u16, residue: 0x0000u16 }
+pub const CRC_16_UMTS: Algorithm16 = Algorithm16 { width: 16u8, poly: 0x8005u16, init: 0x0000u16, refin: false, refout: false, xorout: 0x0000u16, check: 0xfee8u16, residue: 0x0000u16 }
+pub const CRC_16_USB: Algorithm16 = Algorithm16 { width: 16u8, poly: 0x8005u16, init: 0xffffu16, refin: true, refout: true, xorout: 0xffffu16, check: 0xb4c8u16, residue: 0xb001u16 }
+pub const CRC_16_XMODEM: Algorithm16 = Algorithm16 { width: 16u8, poly: 0x1021u16, init: 0x0000u16, refin: false, refout: false, xorout: 0x0000u16, check: 0x31c3u16, residue: 0x0000u16 }
+
+// Standard CRC-16 RevEng aliases
+pub const CRC_16_CCITT_FALSE: Algorithm16 = CRC_16_IBM_3740
+pub const CRC_16_X25: Algorithm16 = CRC_16_IBM_SDLC
+
+// ---------------------------------------------------------------------------
+// CRC-17 .. CRC-32 Catalog (24 algorithms, `Algorithm32`)
+// ---------------------------------------------------------------------------
+
+pub const CRC_17_CAN_FD: Algorithm32 = Algorithm32 { width: 17u8, poly: 0x0001_685bu32, init: 0x0000_0000u32, refin: false, refout: false, xorout: 0x0000_0000u32, check: 0x0000_4f03u32, residue: 0x0000_0000u32 }
+pub const CRC_21_CAN_FD: Algorithm32 = Algorithm32 { width: 21u8, poly: 0x0010_2899u32, init: 0x0000_0000u32, refin: false, refout: false, xorout: 0x0000_0000u32, check: 0x000e_d841u32, residue: 0x0000_0000u32 }
+pub const CRC_24_BLE: Algorithm32 = Algorithm32 { width: 24u8, poly: 0x0000_065bu32, init: 0x0055_5555u32, refin: true, refout: true, xorout: 0x0000_0000u32, check: 0x00c2_5a56u32, residue: 0x0000_0000u32 }
+pub const CRC_24_FLEXRAY_A: Algorithm32 = Algorithm32 { width: 24u8, poly: 0x005d_6dcbu32, init: 0x00fe_dcbau32, refin: false, refout: false, xorout: 0x0000_0000u32, check: 0x0079_79bdu32, residue: 0x0000_0000u32 }
+pub const CRC_24_FLEXRAY_B: Algorithm32 = Algorithm32 { width: 24u8, poly: 0x005d_6dcbu32, init: 0x00ab_cdefu32, refin: false, refout: false, xorout: 0x0000_0000u32, check: 0x001f_23b8u32, residue: 0x0000_0000u32 }
+pub const CRC_24_INTERLAKEN: Algorithm32 = Algorithm32 { width: 24u8, poly: 0x0032_8b63u32, init: 0x00ff_ffffu32, refin: false, refout: false, xorout: 0x00ff_ffffu32, check: 0x00b4_f3e6u32, residue: 0x0014_4e63u32 }
+pub const CRC_24_LTE_A: Algorithm32 = Algorithm32 { width: 24u8, poly: 0x0086_4cfbu32, init: 0x0000_0000u32, refin: false, refout: false, xorout: 0x0000_0000u32, check: 0x00cd_e703u32, residue: 0x0000_0000u32 }
+pub const CRC_24_LTE_B: Algorithm32 = Algorithm32 { width: 24u8, poly: 0x0080_0063u32, init: 0x0000_0000u32, refin: false, refout: false, xorout: 0x0000_0000u32, check: 0x0023_ef52u32, residue: 0x0000_0000u32 }
+pub const CRC_24_OPENPGP: Algorithm32 = Algorithm32 { width: 24u8, poly: 0x0086_4cfbu32, init: 0x00b7_04ceu32, refin: false, refout: false, xorout: 0x0000_0000u32, check: 0x0021_cf02u32, residue: 0x0000_0000u32 }
+pub const CRC_24_OS_9: Algorithm32 = Algorithm32 { width: 24u8, poly: 0x0080_0063u32, init: 0x00ff_ffffu32, refin: false, refout: false, xorout: 0x00ff_ffffu32, check: 0x0020_0fa5u32, residue: 0x0080_0fe3u32 }
+pub const CRC_30_CDMA: Algorithm32 = Algorithm32 { width: 30u8, poly: 0x2030_b9c7u32, init: 0x3fff_ffffu32, refin: false, refout: false, xorout: 0x3fff_ffffu32, check: 0x04c3_4abfu32, residue: 0x34ef_a55au32 }
+pub const CRC_31_PHILIPS: Algorithm32 = Algorithm32 { width: 31u8, poly: 0x04c1_1db7u32, init: 0x7fff_ffffu32, refin: false, refout: false, xorout: 0x7fff_ffffu32, check: 0x0ce9_e46cu32, residue: 0x4eaf_26f1u32 }
+pub const CRC_32_AIXM: Algorithm32 = Algorithm32 { width: 32u8, poly: 0x8141_41abu32, init: 0x0000_0000u32, refin: false, refout: false, xorout: 0x0000_0000u32, check: 0x3010_bf7fu32, residue: 0x0000_0000u32 }
+pub const CRC_32_AUTOSAR: Algorithm32 = Algorithm32 { width: 32u8, poly: 0xf4ac_fb13u32, init: 0xffff_ffffu32, refin: true, refout: true, xorout: 0xffff_ffffu32, check: 0x1697_d06au32, residue: 0x904c_ddbfu32 }
+pub const CRC_32_BASE91_D: Algorithm32 = Algorithm32 { width: 32u8, poly: 0xa833_982bu32, init: 0xffff_ffffu32, refin: true, refout: true, xorout: 0xffff_ffffu32, check: 0x8731_5576u32, residue: 0x4527_0551u32 }
+pub const CRC_32_BZIP2: Algorithm32 = Algorithm32 { width: 32u8, poly: 0x04c1_1db7u32, init: 0xffff_ffffu32, refin: false, refout: false, xorout: 0xffff_ffffu32, check: 0xfc89_1918u32, residue: 0xc704_dd7bu32 }
+pub const CRC_32_CD_ROM_EDC: Algorithm32 = Algorithm32 { width: 32u8, poly: 0x8001_801bu32, init: 0x0000_0000u32, refin: true, refout: true, xorout: 0x0000_0000u32, check: 0x6ec2_edc4u32, residue: 0x0000_0000u32 }
+pub const CRC_32_CKSUM: Algorithm32 = Algorithm32 { width: 32u8, poly: 0x04c1_1db7u32, init: 0x0000_0000u32, refin: false, refout: false, xorout: 0xffff_ffffu32, check: 0x765e_7680u32, residue: 0xc704_dd7bu32 }
+pub const CRC_32_ISCSI: Algorithm32 = Algorithm32 { width: 32u8, poly: 0x1edc_6f41u32, init: 0xffff_ffffu32, refin: true, refout: true, xorout: 0xffff_ffffu32, check: 0xe306_9283u32, residue: 0xb798_b438u32 }
+pub const CRC_32_ISO_HDLC: Algorithm32 = Algorithm32 { width: 32u8, poly: 0x04c1_1db7u32, init: 0xffff_ffffu32, refin: true, refout: true, xorout: 0xffff_ffffu32, check: 0xcbf4_3926u32, residue: 0xdebb_20e3u32 }
+pub const CRC_32_JAMCRC: Algorithm32 = Algorithm32 { width: 32u8, poly: 0x04c1_1db7u32, init: 0xffff_ffffu32, refin: true, refout: true, xorout: 0x0000_0000u32, check: 0x340b_c6d9u32, residue: 0x0000_0000u32 }
+pub const CRC_32_MEF: Algorithm32 = Algorithm32 { width: 32u8, poly: 0x741b_8cd7u32, init: 0xffff_ffffu32, refin: true, refout: true, xorout: 0x0000_0000u32, check: 0xd2c2_2f51u32, residue: 0x0000_0000u32 }
+pub const CRC_32_MPEG_2: Algorithm32 = Algorithm32 { width: 32u8, poly: 0x04c1_1db7u32, init: 0xffff_ffffu32, refin: false, refout: false, xorout: 0x0000_0000u32, check: 0x0376_e6e7u32, residue: 0x0000_0000u32 }
+pub const CRC_32_XFER: Algorithm32 = Algorithm32 { width: 32u8, poly: 0x0000_00afu32, init: 0x0000_0000u32, refin: false, refout: false, xorout: 0x0000_0000u32, check: 0xbd0b_e338u32, residue: 0x0000_0000u32 }
+
+// Standard CRC-32 RevEng aliases
+pub const CRC_32_IEEE: Algorithm32 = CRC_32_ISO_HDLC
+pub const CRC_32_CASTAGNOLI: Algorithm32 = CRC_32_ISCSI
+pub const CRC_32_C: Algorithm32 = CRC_32_ISCSI
+pub const CRC_32_KOOPMAN: Algorithm32 = CRC_32_BASE91_D
+
+// ---------------------------------------------------------------------------
+// CRC-40 .. CRC-64 Catalog (8 algorithms, `Algorithm64`)
+// ---------------------------------------------------------------------------
+
+pub const CRC_40_GSM: Algorithm64 = Algorithm64 { width: 40u8, poly: 0x0000_0000_0482_0009u64, init: 0x0000_0000_0000_0000u64, refin: false, refout: false, xorout: 0x0000_00ff_ffff_ffffu64, check: 0x0000_00d4_164f_c646u64, residue: 0x0000_00c4_ff80_71ffu64 }
+pub const CRC_64_ECMA_182: Algorithm64 = Algorithm64 { width: 64u8, poly: 0x42f0_e1eb_a9ea_3693u64, init: 0x0000_0000_0000_0000u64, refin: false, refout: false, xorout: 0x0000_0000_0000_0000u64, check: 0x6c40_df5f_0b49_7347u64, residue: 0x0000_0000_0000_0000u64 }
+pub const CRC_64_GO_ISO: Algorithm64 = Algorithm64 { width: 64u8, poly: 0x0000_0000_0000_001bu64, init: 0xffff_ffff_ffff_ffffu64, refin: true, refout: true, xorout: 0xffff_ffff_ffff_ffffu64, check: 0xb909_56c7_75a4_1001u64, residue: 0x5300_0000_0000_0000u64 }
+pub const CRC_64_MS: Algorithm64 = Algorithm64 { width: 64u8, poly: 0x259c_84cb_a642_6349u64, init: 0xffff_ffff_ffff_ffffu64, refin: true, refout: true, xorout: 0x0000_0000_0000_0000u64, check: 0x75d4_b74f_024e_ceeau64, residue: 0x0000_0000_0000_0000u64 }
+pub const CRC_64_NVME: Algorithm64 = Algorithm64 { width: 64u8, poly: 0xad93_d235_94c9_3659u64, init: 0xffff_ffff_ffff_ffffu64, refin: true, refout: true, xorout: 0xffff_ffff_ffff_ffffu64, check: 0xae8b_1486_0a79_9888u64, residue: 0xf310_303b_2b6f_6e42u64 }
+pub const CRC_64_REDIS: Algorithm64 = Algorithm64 { width: 64u8, poly: 0xad93_d235_94c9_35a9u64, init: 0x0000_0000_0000_0000u64, refin: true, refout: true, xorout: 0x0000_0000_0000_0000u64, check: 0xe9c6_d914_c4b8_d9cau64, residue: 0x0000_0000_0000_0000u64 }
+pub const CRC_64_WE: Algorithm64 = Algorithm64 { width: 64u8, poly: 0x42f0_e1eb_a9ea_3693u64, init: 0xffff_ffff_ffff_ffffu64, refin: false, refout: false, xorout: 0xffff_ffff_ffff_ffffu64, check: 0x62ec_59e3_f1a4_f00au64, residue: 0xfcac_bebd_5931_a992u64 }
+pub const CRC_64_XZ: Algorithm64 = Algorithm64 { width: 64u8, poly: 0x42f0_e1eb_a9ea_3693u64, init: 0xffff_ffff_ffff_ffffu64, refin: true, refout: true, xorout: 0xffff_ffff_ffff_ffffu64, check: 0x995d_c9bb_df19_39fau64, residue: 0x4995_8c9a_bd7d_353fu64 }
+
+// ---------------------------------------------------------------------------
+// Complete Catalog Arrays (Zero-Alloc Static Slices)
+// ---------------------------------------------------------------------------
+
+/// All 35 official 3..=8-bit RevEng catalog algorithms.
+pub const CATALOG_8: [Algorithm8; 35] = [
+    CRC_3_GSM,
+    CRC_3_ROHC,
+    CRC_4_G_704,
+    CRC_4_INTERLAKEN,
+    CRC_5_EPC_C1G2,
+    CRC_5_G_704,
+    CRC_5_USB,
+    CRC_6_CDMA2000_A,
+    CRC_6_CDMA2000_B,
+    CRC_6_DARC,
+    CRC_6_G_704,
+    CRC_6_GSM,
+    CRC_7_MMC,
+    CRC_7_ROHC,
+    CRC_7_UMTS,
+    CRC_8_AUTOSAR,
+    CRC_8_BLUETOOTH,
+    CRC_8_CDMA2000,
+    CRC_8_DARC,
+    CRC_8_DVB_S2,
+    CRC_8_GSM_A,
+    CRC_8_GSM_B,
+    CRC_8_HITAG,
+    CRC_8_I_432_1,
+    CRC_8_I_CODE,
+    CRC_8_LTE,
+    CRC_8_MAXIM_DOW,
+    CRC_8_MIFARE_MAD,
+    CRC_8_NRSC_5,
+    CRC_8_OPENSAFETY,
+    CRC_8_ROHC,
+    CRC_8_SAE_J1850,
+    CRC_8_SMBUS,
+    CRC_8_TECH_3250,
+    CRC_8_WCDMA,
+]
+
+/// All 45 official 10..=16-bit RevEng catalog algorithms.
+pub const CATALOG_16: [Algorithm16; 45] = [
+    CRC_10_ATM,
+    CRC_10_CDMA2000,
+    CRC_10_GSM,
+    CRC_11_FLEXRAY,
+    CRC_11_UMTS,
+    CRC_12_CDMA2000,
+    CRC_12_DECT,
+    CRC_12_GSM,
+    CRC_12_UMTS,
+    CRC_13_BBC,
+    CRC_14_DARC,
+    CRC_14_GSM,
+    CRC_15_CAN,
+    CRC_15_MPT1327,
+    CRC_16_ARC,
+    CRC_16_CDMA2000,
+    CRC_16_CMS,
+    CRC_16_DDS_110,
+    CRC_16_DECT_R,
+    CRC_16_DECT_X,
+    CRC_16_DNP,
+    CRC_16_EN_13757,
+    CRC_16_GENIBUS,
+    CRC_16_GSM,
+    CRC_16_IBM_3740,
+    CRC_16_IBM_SDLC,
+    CRC_16_ISO_IEC_14443_3_A,
+    CRC_16_KERMIT,
+    CRC_16_LJ1200,
+    CRC_16_M17,
+    CRC_16_MAXIM_DOW,
+    CRC_16_MCRF4XX,
+    CRC_16_MODBUS,
+    CRC_16_NRSC_5,
+    CRC_16_OPENSAFETY_A,
+    CRC_16_OPENSAFETY_B,
+    CRC_16_PROFIBUS,
+    CRC_16_RIELLO,
+    CRC_16_SPI_FUJITSU,
+    CRC_16_T10_DIF,
+    CRC_16_TELEDISK,
+    CRC_16_TMS37157,
+    CRC_16_UMTS,
+    CRC_16_USB,
+    CRC_16_XMODEM,
+]
+
+/// All 24 official 17..=32-bit RevEng catalog algorithms.
+pub const CATALOG_32: [Algorithm32; 24] = [
+    CRC_17_CAN_FD,
+    CRC_21_CAN_FD,
+    CRC_24_BLE,
+    CRC_24_FLEXRAY_A,
+    CRC_24_FLEXRAY_B,
+    CRC_24_INTERLAKEN,
+    CRC_24_LTE_A,
+    CRC_24_LTE_B,
+    CRC_24_OPENPGP,
+    CRC_24_OS_9,
+    CRC_30_CDMA,
+    CRC_31_PHILIPS,
+    CRC_32_AIXM,
+    CRC_32_AUTOSAR,
+    CRC_32_BASE91_D,
+    CRC_32_BZIP2,
+    CRC_32_CD_ROM_EDC,
+    CRC_32_CKSUM,
+    CRC_32_ISCSI,
+    CRC_32_ISO_HDLC,
+    CRC_32_JAMCRC,
+    CRC_32_MEF,
+    CRC_32_MPEG_2,
+    CRC_32_XFER,
+]
+
+/// All 8 official 40..=64-bit RevEng catalog algorithms (7 from `crc-catalog 2.4.0` + `CRC_64_NVME`).
+pub const CATALOG_64: [Algorithm64; 8] = [
+    CRC_40_GSM,
+    CRC_64_ECMA_182,
+    CRC_64_GO_ISO,
+    CRC_64_MS,
+    CRC_64_NVME,
+    CRC_64_REDIS,
+    CRC_64_WE,
+    CRC_64_XZ,
+]
+
+/// Total number of distinct catalog algorithms (`35 + 45 + 24 + 8 = 112`).
+pub const CATALOG_TOTAL_COUNT: u64 = 112u64

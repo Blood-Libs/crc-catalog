@@ -1,0 +1,491 @@
+/// Rocksoft / RevEng parameterized CRC algorithm descriptors (`Algorithm8`,
+/// `Algorithm16`, `Algorithm32`, `Algorithm64`), register alignment helpers,
+/// zero-allocation error type (`CrcError`), and reference bit-by-bit LFSR
+/// oracles.
+///
+/// Full semantic parity with `crc 3.4.0` + `crc-catalog 2.4.0` across all
+/// widths `1..=64` bits and all four `(refin, refout)` reflection modes.
+namespace crc_catalog
+
+// ---------------------------------------------------------------------------
+// Zero-Alloc Error Type
+// ---------------------------------------------------------------------------
+
+/// Errors returned by fallible CRC algorithm constructors (`try_new`).
+@derive(Copy, Eq, std.Hash, Show)
+pub enum CrcError {
+    /// Algorithm `width` is outside the valid range for its container (`1..=8`,
+    /// `1..=16`, `1..=32`, or `1..=64`).
+    InvalidWidth { width: u8, max_width: u8 },
+}
+
+// ---------------------------------------------------------------------------
+// Parameterized CRC Algorithm Descriptors (RevEng Rocksoft Model)
+// ---------------------------------------------------------------------------
+
+/// Parameterized CRC descriptor for widths `1..=8` bits (stored in `u8`).
+@derive(Copy, Eq, std.Hash, Show)
+pub struct Algorithm8 {
+    /// Number of bit cells in the LFSR (degree of generator polynomial).
+    pub width: u8,
+    /// Generator polynomial with highest-order term omitted.
+    pub poly: u8,
+    /// Initial register value before reading message bits.
+    pub init: u8,
+    /// If `true`, input bytes are reflected (LSB-first).
+    pub refin: bool,
+    /// If `true`, final register is reflected before `xorout`.
+    pub refout: bool,
+    /// Final XOR mask applied after optional output reflection.
+    pub xorout: u8,
+    /// Official check value on ASCII `"123456789"`.
+    pub check: u8,
+    /// Official RevEng residue after feeding a valid codeword (before `xorout`).
+    pub residue: u8,
+}
+
+/// Parameterized CRC descriptor for widths `1..=16` bits (stored in `u16`).
+@derive(Copy, Eq, std.Hash, Show)
+pub struct Algorithm16 {
+    pub width: u8,
+    pub poly: u16,
+    pub init: u16,
+    pub refin: bool,
+    pub refout: bool,
+    pub xorout: u16,
+    pub check: u16,
+    pub residue: u16,
+}
+
+/// Parameterized CRC descriptor for widths `1..=32` bits (stored in `u32`).
+@derive(Copy, Eq, std.Hash, Show)
+pub struct Algorithm32 {
+    pub width: u8,
+    pub poly: u32,
+    pub init: u32,
+    pub refin: bool,
+    pub refout: bool,
+    pub xorout: u32,
+    pub check: u32,
+    pub residue: u32,
+}
+
+/// Parameterized CRC descriptor for widths `1..=64` bits (stored in `u64`).
+@derive(Copy, Eq, std.Hash, Show)
+pub struct Algorithm64 {
+    pub width: u8,
+    pub poly: u64,
+    pub init: u64,
+    pub refin: bool,
+    pub refout: bool,
+    pub xorout: u64,
+    pub check: u64,
+    pub residue: u64,
+}
+
+// ---------------------------------------------------------------------------
+// Width Validation, Masks & Register Alignment Helpers
+// ---------------------------------------------------------------------------
+
+@inline(always)
+pub fn Algorithm8.is_valid(alg: Algorithm8) -> bool {
+    alg.width >= 1u8 && alg.width <= 8u8
+}
+
+@inline(always)
+pub fn Algorithm16.is_valid(alg: Algorithm16) -> bool {
+    alg.width >= 1u8 && alg.width <= 16u8
+}
+
+@inline(always)
+pub fn Algorithm32.is_valid(alg: Algorithm32) -> bool {
+    alg.width >= 1u8 && alg.width <= 32u8
+}
+
+@inline(always)
+pub fn Algorithm64.is_valid(alg: Algorithm64) -> bool {
+    alg.width >= 1u8 && alg.width <= 64u8
+}
+
+@inline(always)
+priv fn clamp_width8(w: u8) -> u8 {
+    if w < 1u8 { 1u8 } else if w > 8u8 { 8u8 } else { w }
+}
+
+@inline(always)
+priv fn clamp_width16(w: u8) -> u8 {
+    if w < 1u8 { 1u8 } else if w > 16u8 { 16u8 } else { w }
+}
+
+@inline(always)
+priv fn clamp_width32(w: u8) -> u8 {
+    if w < 1u8 { 1u8 } else if w > 32u8 { 32u8 } else { w }
+}
+
+@inline(always)
+priv fn clamp_width64(w: u8) -> u8 {
+    if w < 1u8 { 1u8 } else if w > 64u8 { 64u8 } else { w }
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn width_mask8(w: u8) -> u8 {
+    let cw: u8 = clamp_width8(w)
+    if cw >= 8u8 { 0xFFu8 } else { (1u8 << cw) - 1u8 }
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn width_mask16(w: u8) -> u16 {
+    let cw: u8 = clamp_width16(w)
+    if cw >= 16u8 { 0xFFFFu16 } else { (1u16 << cw.to_u16()) - 1u16 }
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn width_mask32(w: u8) -> u32 {
+    let cw: u8 = clamp_width32(w)
+    if cw >= 32u8 { 0xFFFF_FFFFu32 } else { (1u32 << cw.to_u32()) - 1u32 }
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn width_mask64(w: u8) -> u64 {
+    let cw: u8 = clamp_width64(w)
+    if cw >= 64u8 { 0xFFFF_FFFF_FFFF_FFFFu64 } else { (1u64 << cw.to_u64()) - 1u64 }
+}
+
+@inline(always)
+pub fn Algorithm8.mask(alg: Algorithm8) -> u8 {
+    width_mask8(alg.width)
+}
+
+@inline(always)
+pub fn Algorithm16.mask(alg: Algorithm16) -> u16 {
+    width_mask16(alg.width)
+}
+
+@inline(always)
+pub fn Algorithm32.mask(alg: Algorithm32) -> u32 {
+    width_mask32(alg.width)
+}
+
+@inline(always)
+pub fn Algorithm64.mask(alg: Algorithm64) -> u64 {
+    width_mask64(alg.width)
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn effective_poly8(width: u8, poly: u8, refin: bool) -> u8 {
+    let shift: u8 = 8u8 - clamp_width8(width)
+    if refin { poly.reverse_bits() >> shift } else { poly << shift }
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn effective_poly16(width: u8, poly: u16, refin: bool) -> u16 {
+    let shift: u16 = (16u8 - clamp_width16(width)).to_u16()
+    if refin { poly.reverse_bits() >> shift } else { poly << shift }
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn effective_poly32(width: u8, poly: u32, refin: bool) -> u32 {
+    let shift: u32 = (32u8 - clamp_width32(width)).to_u32()
+    if refin { poly.reverse_bits() >> shift } else { poly << shift }
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn effective_poly64(width: u8, poly: u64, refin: bool) -> u64 {
+    let shift: u64 = (64u8 - clamp_width64(width)).to_u64()
+    if refin { poly.reverse_bits() >> shift } else { poly << shift }
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn init_reg8(alg: Algorithm8, initial: u8) -> u8 {
+    let shift: u8 = 8u8 - clamp_width8(alg.width)
+    if alg.refin { initial.reverse_bits() >> shift } else { initial << shift }
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn init_reg16(alg: Algorithm16, initial: u16) -> u16 {
+    let shift: u16 = (16u8 - clamp_width16(alg.width)).to_u16()
+    if alg.refin { initial.reverse_bits() >> shift } else { initial << shift }
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn init_reg32(alg: Algorithm32, initial: u32) -> u32 {
+    let shift: u32 = (32u8 - clamp_width32(alg.width)).to_u32()
+    if alg.refin { initial.reverse_bits() >> shift } else { initial << shift }
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn init_reg64(alg: Algorithm64, initial: u64) -> u64 {
+    let shift: u64 = (64u8 - clamp_width64(alg.width)).to_u64()
+    if alg.refin { initial.reverse_bits() >> shift } else { initial << shift }
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn finalize_reg8(alg: Algorithm8, raw: u8) -> u8 {
+    let shift: u8 = 8u8 - clamp_width8(alg.width)
+    let c: u8 = if alg.refin != alg.refout { raw.reverse_bits() } else { raw }
+    let aligned: u8 = if !alg.refout { c >> shift } else { c }
+    aligned ^ alg.xorout
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn finalize_reg16(alg: Algorithm16, raw: u16) -> u16 {
+    let shift: u16 = (16u8 - clamp_width16(alg.width)).to_u16()
+    let c: u16 = if alg.refin != alg.refout { raw.reverse_bits() } else { raw }
+    let aligned: u16 = if !alg.refout { c >> shift } else { c }
+    aligned ^ alg.xorout
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn finalize_reg32(alg: Algorithm32, raw: u32) -> u32 {
+    let shift: u32 = (32u8 - clamp_width32(alg.width)).to_u32()
+    let c: u32 = if alg.refin != alg.refout { raw.reverse_bits() } else { raw }
+    let aligned: u32 = if !alg.refout { c >> shift } else { c }
+    aligned ^ alg.xorout
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn finalize_reg64(alg: Algorithm64, raw: u64) -> u64 {
+    let shift: u64 = (64u8 - clamp_width64(alg.width)).to_u64()
+    let c: u64 = if alg.refin != alg.refout { raw.reverse_bits() } else { raw }
+    let aligned: u64 = if !alg.refout { c >> shift } else { c }
+    aligned ^ alg.xorout
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn unfinalize_reg8(alg: Algorithm8, finalized: u8) -> u8 {
+    let cw: u8 = clamp_width8(alg.width)
+    let shift: u8 = 8u8 - cw
+    let x: u8 = (finalized ^ alg.xorout) & width_mask8(cw)
+    let aligned: u8 = if !alg.refout { x << shift } else { x }
+    if alg.refin != alg.refout { aligned.reverse_bits() } else { aligned }
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn unfinalize_reg16(alg: Algorithm16, finalized: u16) -> u16 {
+    let cw: u8 = clamp_width16(alg.width)
+    let shift: u16 = (16u8 - cw).to_u16()
+    let x: u16 = (finalized ^ alg.xorout) & width_mask16(cw)
+    let aligned: u16 = if !alg.refout { x << shift } else { x }
+    if alg.refin != alg.refout { aligned.reverse_bits() } else { aligned }
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn unfinalize_reg32(alg: Algorithm32, finalized: u32) -> u32 {
+    let cw: u8 = clamp_width32(alg.width)
+    let shift: u32 = (32u8 - cw).to_u32()
+    let x: u32 = (finalized ^ alg.xorout) & width_mask32(cw)
+    let aligned: u32 = if !alg.refout { x << shift } else { x }
+    if alg.refin != alg.refout { aligned.reverse_bits() } else { aligned }
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn unfinalize_reg64(alg: Algorithm64, finalized: u64) -> u64 {
+    let cw: u8 = clamp_width64(alg.width)
+    let shift: u64 = (64u8 - cw).to_u64()
+    let x: u64 = (finalized ^ alg.xorout) & width_mask64(cw)
+    let aligned: u64 = if !alg.refout { x << shift } else { x }
+    if alg.refin != alg.refout { aligned.reverse_bits() } else { aligned }
+}
+
+// ---------------------------------------------------------------------------
+// Single-Byte Bitwise LFSR Primitives & Ground-Truth Reference Oracles
+// ---------------------------------------------------------------------------
+
+@inline(always)
+@overflow(wrap)
+priv fn crc8_byte_bits(epoly: u8, reflect: bool, value_in: u8) -> u8 {
+    let v: u8 = value_in
+    if reflect {
+        for _ in 0u64..8u64 {
+            v = if (v & 1u8) != 0u8 { (v >> 1u8) ^ epoly } else { v >> 1u8 }
+        }
+    } else {
+        for _ in 0u64..8u64 {
+            v = if (v & 0x80u8) != 0u8 { (v << 1u8) ^ epoly } else { v << 1u8 }
+        }
+    }
+    v
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn crc16_byte_bits(epoly: u16, reflect: bool, value_in: u16) -> u16 {
+    let v: u16 = value_in
+    if reflect {
+        for _ in 0u64..8u64 {
+            v = if (v & 1u16) != 0u16 { (v >> 1u16) ^ epoly } else { v >> 1u16 }
+        }
+    } else {
+        v <<= 8u16
+        for _ in 0u64..8u64 {
+            v = if (v & 0x8000u16) != 0u16 { (v << 1u16) ^ epoly } else { v << 1u16 }
+        }
+    }
+    v
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn crc32_byte_bits(epoly: u32, reflect: bool, value_in: u32) -> u32 {
+    let v: u32 = value_in
+    if reflect {
+        for _ in 0u64..8u64 {
+            v = if (v & 1u32) != 0u32 { (v >> 1u32) ^ epoly } else { v >> 1u32 }
+        }
+    } else {
+        v <<= 24u32
+        for _ in 0u64..8u64 {
+            v = if (v & 0x8000_0000u32) != 0u32 { (v << 1u32) ^ epoly } else { v << 1u32 }
+        }
+    }
+    v
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn crc64_byte_bits(epoly: u64, reflect: bool, value_in: u64) -> u64 {
+    let v: u64 = value_in
+    if reflect {
+        for _ in 0u64..8u64 {
+            v = if (v & 1u64) != 0u64 { (v >> 1u64) ^ epoly } else { v >> 1u64 }
+        }
+    } else {
+        v <<= 56u64
+        for _ in 0u64..8u64 {
+            v = if (v & 0x8000_0000_0000_0000u64) != 0u64 { (v << 1u64) ^ epoly } else { v << 1u64 }
+        }
+    }
+    v
+}
+
+/// Independent bit-by-bit Rocksoft LFSR oracle for `Algorithm8` (no lookup table).
+@overflow(wrap)
+pub fn checksum8_bitwise(alg: Algorithm8, bytes: [u8]) -> u8 {
+    let cw: u8 = clamp_width8(alg.width)
+    let mask: u8 = width_mask8(cw)
+    let top_bit: u8 = 1u8 << (cw - 1u8)
+    let reg: u8 = alg.init & mask
+    let poly: u8 = alg.poly & mask
+    let n: u64 = bytes.len()
+    let i: u64 = 0u64
+    while i < n {
+        let b: u8 = if alg.refin { bytes[i].reverse_bits() } else { bytes[i] }
+        let bit_idx: u8 = 7u8
+        for _ in 0u64..8u64 {
+            let in_bit: u8 = (b >> bit_idx) & 1u8
+            let out_bit: u8 = if (reg & top_bit) != 0u8 { 1u8 } else { 0u8 }
+            reg = (reg << 1u8) & mask
+            if (in_bit ^ out_bit) != 0u8 {
+                reg ^= poly
+            }
+            bit_idx = bit_idx - 1u8
+        }
+        i += 1u64
+    }
+    let out: u8 = if alg.refout { reg.reverse_bits() >> (8u8 - cw) } else { reg }
+    (out ^ alg.xorout) & mask
+}
+
+/// Independent bit-by-bit Rocksoft LFSR oracle for `Algorithm16` (no lookup table).
+@overflow(wrap)
+pub fn checksum16_bitwise(alg: Algorithm16, bytes: [u8]) -> u16 {
+    let cw: u8 = clamp_width16(alg.width)
+    let mask: u16 = width_mask16(cw)
+    let top_bit: u16 = 1u16 << (cw - 1u8).to_u16()
+    let reg: u16 = alg.init & mask
+    let poly: u16 = alg.poly & mask
+    let n: u64 = bytes.len()
+    let i: u64 = 0u64
+    while i < n {
+        let b: u8 = if alg.refin { bytes[i].reverse_bits() } else { bytes[i] }
+        let bit_idx: u8 = 7u8
+        for _ in 0u64..8u64 {
+            let in_bit: u16 = ((b >> bit_idx) & 1u8).to_u16()
+            let out_bit: u16 = if (reg & top_bit) != 0u16 { 1u16 } else { 0u16 }
+            reg = (reg << 1u16) & mask
+            if (in_bit ^ out_bit) != 0u16 {
+                reg ^= poly
+            }
+            bit_idx = bit_idx - 1u8
+        }
+        i += 1u64
+    }
+    let out: u16 = if alg.refout { reg.reverse_bits() >> (16u8 - cw).to_u16() } else { reg }
+    (out ^ alg.xorout) & mask
+}
+
+/// Independent bit-by-bit Rocksoft LFSR oracle for `Algorithm32` (no lookup table).
+@overflow(wrap)
+pub fn checksum32_bitwise(alg: Algorithm32, bytes: [u8]) -> u32 {
+    let cw: u8 = clamp_width32(alg.width)
+    let mask: u32 = width_mask32(cw)
+    let top_bit: u32 = 1u32 << (cw - 1u8).to_u32()
+    let reg: u32 = alg.init & mask
+    let poly: u32 = alg.poly & mask
+    let n: u64 = bytes.len()
+    let i: u64 = 0u64
+    while i < n {
+        let b: u8 = if alg.refin { bytes[i].reverse_bits() } else { bytes[i] }
+        let bit_idx: u8 = 7u8
+        for _ in 0u64..8u64 {
+            let in_bit: u32 = ((b >> bit_idx) & 1u8).to_u32()
+            let out_bit: u32 = if (reg & top_bit) != 0u32 { 1u32 } else { 0u32 }
+            reg = (reg << 1u32) & mask
+            if (in_bit ^ out_bit) != 0u32 {
+                reg ^= poly
+            }
+            bit_idx = bit_idx - 1u8
+        }
+        i += 1u64
+    }
+    let out: u32 = if alg.refout { reg.reverse_bits() >> (32u8 - cw).to_u32() } else { reg }
+    (out ^ alg.xorout) & mask
+}
+
+/// Independent bit-by-bit Rocksoft LFSR oracle for `Algorithm64` (no lookup table).
+@overflow(wrap)
+pub fn checksum64_bitwise(alg: Algorithm64, bytes: [u8]) -> u64 {
+    let cw: u8 = clamp_width64(alg.width)
+    let mask: u64 = width_mask64(cw)
+    let top_bit: u64 = 1u64 << (cw - 1u8).to_u64()
+    let reg: u64 = alg.init & mask
+    let poly: u64 = alg.poly & mask
+    let n: u64 = bytes.len()
+    let i: u64 = 0u64
+    while i < n {
+        let b: u8 = if alg.refin { bytes[i].reverse_bits() } else { bytes[i] }
+        let bit_idx: u8 = 7u8
+        for _ in 0u64..8u64 {
+            let in_bit: u64 = ((b >> bit_idx) & 1u8).to_u64()
+            let out_bit: u64 = if (reg & top_bit) != 0u64 { 1u64 } else { 0u64 }
+            reg = (reg << 1u64) & mask
+            if (in_bit ^ out_bit) != 0u64 {
+                reg ^= poly
+            }
+            bit_idx = bit_idx - 1u8
+        }
+        i += 1u64
+    }
+    let out: u64 = if alg.refout { reg.reverse_bits() >> (64u8 - cw).to_u64() } else { reg }
+    (out ^ alg.xorout) & mask
+}

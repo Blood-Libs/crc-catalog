@@ -1,0 +1,419 @@
+/// Zero-allocation `@budget(max_heap_allocs: 0)` proofs, `std.Tape` property
+/// tests, and zero-trap fuzzing suites for `crc_catalog`.
+namespace crc_catalog
+
+// ---------------------------------------------------------------------------
+// 1. `@budget(max_heap_allocs: 0)` Zero-Allocation Proofs
+// ---------------------------------------------------------------------------
+
+priv fn fill_stack_pattern(mut buf: [u8]) {
+    let s: u64 = 0x9e37_79b9_7f4a_7c15u64
+    let i: u64 = 0u64
+    while i < buf.len() {
+        s = s.wrapping_mul(6364136223846793005u64).wrapping_add(1u64)
+        buf[i] = (s >> 33u64).to_u8()
+        i += 1u64
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn proof_zero_alloc_hot_slicing16_and_4way() -> u64 {
+    // 1100-byte stack buffer exercises 4-way 1024B + slicing-by-16 + slicing-by-8 + tail
+    let buf: [u8; 1100] = [0u8; 1100]
+    fill_stack_pattern(mut buf)
+
+    let c8a: Crc8 = Crc8.new(CRC_8_SMBUS)
+    let c8b: Crc8 = Crc8.new(CRC_8_AUTOSAR)
+    let c16a: Crc16 = Crc16.new(CRC_16_IBM_SDLC)
+    let c16b: Crc16 = Crc16.new(CRC_16_MODBUS)
+    let c16c: Crc16 = Crc16.new(CRC_16_XMODEM)
+    let c32a: Crc32 = Crc32.new(CRC_32_ISO_HDLC)
+    let c32b: Crc32 = Crc32.new(CRC_32_ISCSI)
+    let c64a: Crc64 = Crc64.new(CRC_64_XZ)
+    let c64b: Crc64 = Crc64.new(CRC_64_ECMA_182)
+    let c64c: Crc64 = Crc64.new(CRC_64_NVME)
+
+    let v8a: u8 = c8a.checksum(buf)
+    let v8b: u8 = c8b.checksum(buf)
+    let v16a: u16 = c16a.checksum(buf)
+    let v16b: u16 = c16b.checksum(buf)
+    let v16c: u16 = c16c.checksum(buf)
+    let v32a: u32 = c32a.checksum(buf)
+    let v32b: u32 = c32b.checksum(buf)
+    let v64a: u64 = c64a.checksum(buf)
+    let v64b: u64 = c64b.checksum(buf)
+    let v64c: u64 = c64c.checksum(buf)
+
+    // Direct convenience helpers
+    assert crc8_smbus(buf) == v8a
+    assert crc8_autosar(buf) == v8b
+    assert crc16_ibm_sdlc(buf) == v16a
+    assert crc16_modbus(buf) == v16b
+    assert crc16_xmodem(buf) == v16c
+    assert crc32_ieee(buf) == v32a
+    assert crc32_iscsi(buf) == v32b
+    assert crc64_xz(buf) == v64a
+    assert crc64_ecma_182(buf) == v64b
+    assert crc64_nvme(buf) == v64c
+
+    // Streaming `Digest.update` + `clone` + `finalize` with 0 heap allocations
+    let d32: Digest32 = c32a.digest()
+    d32.update(buf[0u64..13u64])
+    d32.update(buf[13u64..517u64])
+    let d32_fork: Digest32 = d32
+    d32.update(buf[517u64..1100u64])
+    d32_fork.update(buf[517u64..1100u64])
+    assert d32.finalize() == v32a
+    assert d32_fork.finalize() == v32a
+
+    let d64: Digest64 = c64c.digest()
+    d64.update(buf[0u64..37u64])
+    d64.update(buf[37u64..1100u64])
+    assert d64.finalize() == v64c
+
+    let d16: Digest16 = c16c.digest()
+    d16.update(buf[0u64..99u64])
+    d16.update(buf[99u64..1100u64])
+    assert d16.finalize() == v16c
+
+    let d8: Digest8 = c8b.digest()
+    d8.update(buf[0u64..55u64])
+    d8.update(buf[55u64..1100u64])
+    assert d8.finalize() == v8b
+
+    v64a ^ v64b ^ v64c ^ v32a.to_u64() ^ v32b.to_u64() ^ v16a.to_u64() ^ v8a.to_u64()
+}
+
+@budget(max_heap_allocs: 0)
+priv fn proof_zero_alloc_custom_slice8_and_combine() -> u64 {
+    let buf: [u8; 256] = [0u8; 256]
+    fill_stack_pattern(mut buf)
+
+    // Non-precomputed catalog & custom algorithms (builds slicing-by-8 tables on stack)
+    let c8: Crc8 = Crc8.new(CRC_8_BLUETOOTH)
+    let c16: Crc16 = Crc16.new(CRC_16_DNP)
+    let c32: Crc32 = Crc32.new(CRC_32_BZIP2)
+    let c64: Crc64 = Crc64.new(CRC_64_REDIS)
+
+    assert !c8.is_precomputed()
+    assert !c16.is_precomputed()
+    assert !c32.is_precomputed()
+    assert !c64.is_precomputed()
+
+    let v8: u8 = c8.checksum(buf)
+    let v16: u16 = c16.checksum(buf)
+    let v32: u32 = c32.checksum(buf)
+    let v64: u64 = c64.checksum(buf)
+
+    // Both `Digest.update` and `Digest.update_with` with 0 heap allocations
+    let d8: Digest8 = c8.digest()
+    d8.update(buf[0u64..19u64])
+    d8.update(buf[19u64..256u64])
+    assert d8.finalize() == v8
+
+    let d16: Digest16 = c16.digest()
+    d16.update_with(c16, buf[0u64..73u64])
+    d16.update_with(c16, buf[73u64..256u64])
+    assert d16.finalize() == v16
+
+    let d32: Digest32 = c32.digest()
+    d32.update(buf[0u64..101u64])
+    d32.update(buf[101u64..256u64])
+    assert d32.finalize() == v32
+
+    let d64: Digest64 = c64.digest()
+    d64.update_with(c64, buf[0u64..129u64])
+    d64.update_with(c64, buf[129u64..256u64])
+    assert d64.finalize() == v64
+
+    // GF(2) combine with 0 heap allocations across all 4 widths
+    assert c8.combine(c8.checksum(buf[0u64..77u64]), c8.checksum(buf[77u64..256u64]), 179u64) == v8
+    assert c16.combine(c16.checksum(buf[0u64..77u64]), c16.checksum(buf[77u64..256u64]), 179u64) == v16
+    assert c32.combine(c32.checksum(buf[0u64..77u64]), c32.checksum(buf[77u64..256u64]), 179u64) == v32
+    assert c64.combine(c64.checksum(buf[0u64..77u64]), c64.checksum(buf[77u64..256u64]), 179u64) == v64
+
+    v64 ^ v32.to_u64() ^ v16.to_u64() ^ v8.to_u64()
+}
+
+@budget(max_heap_allocs: 0)
+priv fn proof_zero_alloc_digest_with_initial_and_notable() -> u64 {
+    let buf: [u8; 96] = [0u8; 96]
+    fill_stack_pattern(mut buf)
+
+    let c8: Crc8 = Crc8.new(CRC_8_SMBUS)
+    let c16: Crc16 = Crc16.new(CRC_16_MODBUS)
+    let c32: Crc32 = Crc32.new(CRC_32_ISO_HDLC)
+    let c64: Crc64 = Crc64.new(CRC_64_XZ)
+
+    let d8: Digest8 = c8.digest_with_initial(0x5Au8)
+    d8.update(buf[0u64..31u64])
+    d8.update(buf[31u64..96u64])
+    let r8: u8 = d8.finalize()
+    d8.reset()
+    d8.update(buf)
+    assert d8.finalize() == checksum8_notable(CRC_8_SMBUS, buf)
+
+    let d16: Digest16 = c16.digest_with_initial(0x1234u16)
+    d16.update(buf[0u64..31u64])
+    d16.update(buf[31u64..96u64])
+    let r16: u16 = d16.finalize()
+    d16.reset()
+    d16.update(buf)
+    assert d16.finalize() == checksum16_notable(CRC_16_MODBUS, buf)
+
+    let d32: Digest32 = c32.digest_with_initial(0xCAFE_BABEu32)
+    d32.update(buf[0u64..31u64])
+    d32.update(buf[31u64..96u64])
+    let r32: u32 = d32.finalize()
+    d32.reset()
+    d32.update(buf)
+    assert d32.finalize() == checksum32_notable(CRC_32_ISO_HDLC, buf)
+
+    let d64: Digest64 = c64.digest_with_initial(0x0123_4567_89AB_CDEFu64)
+    d64.update(buf[0u64..31u64])
+    d64.update(buf[31u64..96u64])
+    let r64: u64 = d64.finalize()
+    d64.reset()
+    d64.update(buf)
+    assert d64.finalize() == checksum64_notable(CRC_64_XZ, buf)
+
+    r64 ^ r32.to_u64() ^ r16.to_u64() ^ r8.to_u64()
+}
+
+test "budget_zero_alloc_hot_slicing16_and_4way" {
+    let acc: u64 = proof_zero_alloc_hot_slicing16_and_4way()
+    assert acc != 0u64
+}
+
+test "budget_zero_alloc_custom_slice8_and_combine" {
+    let acc: u64 = proof_zero_alloc_custom_slice8_and_combine()
+    assert acc != 0u64
+}
+
+test "budget_zero_alloc_digest_with_initial_and_notable" {
+    let acc: u64 = proof_zero_alloc_digest_with_initial_and_notable()
+    assert acc != 0u64
+}
+
+// ---------------------------------------------------------------------------
+// 2. `std.Tape` Property Tests: Slicing Engines vs Bit-by-Bit Oracle
+// ---------------------------------------------------------------------------
+
+priv fn draw_bytes(mut t: std.Tape, max_len: u64) -> Vec<u8> {
+    let len: u64 = t.pick(max_len + 1u64)
+    let out: Vec<u8> = Vec.with_capacity<u8>(len)
+    let i: u64 = 0u64
+    while i < len {
+        out.push(t.pick(256u64).to_u8())
+        i += 1u64
+    }
+    out
+}
+
+test "prop_crc8_arbitrary_width_and_poly_matches_bitwise_oracle" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    let w: u8 = (t.pick(8u64) + 1u64).to_u8()
+    let mask: u8 = width_mask8(w)
+    let poly: u8 = (t.pick(256u64).to_u8() | 1u8) & mask
+    let init_v: u8 = t.pick(256u64).to_u8() & mask
+    let xorout_v: u8 = t.pick(256u64).to_u8() & mask
+    let refin: bool = t.pick(2u64) == 1u64
+    let refout: bool = t.pick(2u64) == 1u64
+
+    let alg: Algorithm8 = Algorithm8 {
+        width: w, poly: poly, init: init_v, refin: refin, refout: refout,
+        xorout: xorout_v, check: 0u8, residue: 0u8,
+    }
+    let data: Vec<u8> = draw_bytes(mut t, 80u64)
+    let oracle: u8 = checksum8_bitwise(alg, data)
+
+    let crc: Crc8 = Crc8.new(alg)
+    assert crc.checksum(data) == oracle
+    assert checksum8_notable(alg, data) == oracle
+
+    let split: u64 = if data.len() == 0u64 { 0u64 } else { t.pick(data.len() + 1u64) }
+    let d: Digest8 = crc.digest()
+    d.update(data[0u64..split])
+    d.update(data[split..data.len()])
+    assert d.finalize() == oracle
+
+    let c1: u8 = crc.checksum(data[0u64..split])
+    let c2: u8 = crc.checksum(data[split..data.len()])
+    assert crc.combine(c1, c2, data.len() - split) == oracle
+}
+
+test "prop_crc16_arbitrary_width_and_poly_matches_bitwise_oracle" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    let w: u8 = (t.pick(14u64) + 3u64).to_u8()
+    let mask: u16 = width_mask16(w)
+    let poly: u16 = ((t.pick(65536u64).to_u16()) | 1u16) & mask
+    let init_v: u16 = t.pick(65536u64).to_u16() & mask
+    let xorout_v: u16 = t.pick(65536u64).to_u16() & mask
+    let refin: bool = t.pick(2u64) == 1u64
+    let refout: bool = t.pick(2u64) == 1u64
+
+    let alg: Algorithm16 = Algorithm16 {
+        width: w, poly: poly, init: init_v, refin: refin, refout: refout,
+        xorout: xorout_v, check: 0u16, residue: 0u16,
+    }
+    let data: Vec<u8> = draw_bytes(mut t, 80u64)
+    let oracle: u16 = checksum16_bitwise(alg, data)
+
+    let crc: Crc16 = Crc16.new(alg)
+    assert crc.checksum(data) == oracle
+    assert checksum16_notable(alg, data) == oracle
+
+    let split: u64 = if data.len() == 0u64 { 0u64 } else { t.pick(data.len() + 1u64) }
+    let d: Digest16 = crc.digest()
+    d.update(data[0u64..split])
+    d.update_with(crc, data[split..data.len()])
+    assert d.finalize() == oracle
+
+    let c1: u16 = crc.checksum(data[0u64..split])
+    let c2: u16 = crc.checksum(data[split..data.len()])
+    assert crc.combine(c1, c2, data.len() - split) == oracle
+}
+
+test "prop_crc32_arbitrary_width_and_poly_matches_bitwise_oracle" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    let w: u8 = (t.pick(30u64) + 3u64).to_u8()
+    let mask: u32 = width_mask32(w)
+    let p_lo: u32 = t.pick(65536u64).to_u32()
+    let p_hi: u32 = t.pick(65536u64).to_u32()
+    let poly: u32 = (((p_hi << 16u32) | p_lo) | 1u32) & mask
+    let init_v: u32 = ((t.pick(65536u64).to_u32() << 16u32) | t.pick(65536u64).to_u32()) & mask
+    let xorout_v: u32 = ((t.pick(65536u64).to_u32() << 16u32) | t.pick(65536u64).to_u32()) & mask
+    let refin: bool = t.pick(2u64) == 1u64
+    let refout: bool = t.pick(2u64) == 1u64
+
+    let alg: Algorithm32 = Algorithm32 {
+        width: w, poly: poly, init: init_v, refin: refin, refout: refout,
+        xorout: xorout_v, check: 0u32, residue: 0u32,
+    }
+    let data: Vec<u8> = draw_bytes(mut t, 72u64)
+    let oracle: u32 = checksum32_bitwise(alg, data)
+
+    let crc: Crc32 = Crc32.new(alg)
+    assert crc.checksum(data) == oracle
+    assert checksum32_notable(alg, data) == oracle
+
+    let split: u64 = if data.len() == 0u64 { 0u64 } else { t.pick(data.len() + 1u64) }
+    let d: Digest32 = crc.digest()
+    d.update(data[0u64..split])
+    d.update_with(crc, data[split..data.len()])
+    assert d.finalize() == oracle
+
+    let c1: u32 = crc.checksum(data[0u64..split])
+    let c2: u32 = crc.checksum(data[split..data.len()])
+    assert crc.combine(c1, c2, data.len() - split) == oracle
+}
+
+test "prop_crc64_arbitrary_width_and_poly_matches_bitwise_oracle" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    let w: u8 = (t.pick(62u64) + 3u64).to_u8()
+    let mask: u64 = width_mask64(w)
+    let poly: u64 = ((((t.pick(65536u64) << 48u64) | (t.pick(65536u64) << 32u64) | (t.pick(65536u64) << 16u64) | t.pick(65536u64)) | 1u64) & mask)
+    let init_v: u64 = (((t.pick(65536u64) << 48u64) | (t.pick(65536u64) << 32u64) | (t.pick(65536u64) << 16u64) | t.pick(65536u64)) & mask)
+    let xorout_v: u64 = (((t.pick(65536u64) << 48u64) | (t.pick(65536u64) << 32u64) | (t.pick(65536u64) << 16u64) | t.pick(65536u64)) & mask)
+    let refin: bool = t.pick(2u64) == 1u64
+    let refout: bool = t.pick(2u64) == 1u64
+
+    let alg: Algorithm64 = Algorithm64 {
+        width: w, poly: poly, init: init_v, refin: refin, refout: refout,
+        xorout: xorout_v, check: 0u64, residue: 0u64,
+    }
+    let data: Vec<u8> = draw_bytes(mut t, 64u64)
+    let oracle: u64 = checksum64_bitwise(alg, data)
+
+    let crc: Crc64 = Crc64.new(alg)
+    assert crc.checksum(data) == oracle
+    assert checksum64_notable(alg, data) == oracle
+
+    let split: u64 = if data.len() == 0u64 { 0u64 } else { t.pick(data.len() + 1u64) }
+    let d: Digest64 = crc.digest()
+    d.update(data[0u64..split])
+    d.update_with(crc, data[split..data.len()])
+    assert d.finalize() == oracle
+
+    let c1: u64 = crc.checksum(data[0u64..split])
+    let c2: u64 = crc.checksum(data[split..data.len()])
+    assert crc.combine(c1, c2, data.len() - split) == oracle
+}
+
+test "prop_hot_slicing16_random_multichunk_streaming" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    // Generate up to 1300 bytes to cross both 16-byte and 1024-byte 4-way boundaries
+    let len: u64 = t.pick(1301u64)
+    let data: Vec<u8> = Vec.with_capacity<u8>(len)
+    let st: u64 = seed ^ 0x517c_c1b7_2722_0a95u64
+    let i: u64 = 0u64
+    while i < len {
+        st = st.wrapping_mul(6364136223846793005u64).wrapping_add(1442695040888963407u64)
+        data.push((st >> 32u64).to_u8())
+        i += 1u64
+    }
+
+    let c32_ieee: Crc32 = Crc32.new(CRC_32_ISO_HDLC)
+    let c32_c: Crc32 = Crc32.new(CRC_32_ISCSI)
+    let c64_xz: Crc64 = Crc64.new(CRC_64_XZ)
+    let c64_nvme: Crc64 = Crc64.new(CRC_64_NVME)
+    let c16_x: Crc16 = Crc16.new(CRC_16_XMODEM)
+    let c8_a: Crc8 = Crc8.new(CRC_8_AUTOSAR)
+
+    let d32_ieee: Digest32 = c32_ieee.digest()
+    let d32_c: Digest32 = c32_c.digest()
+    let d64_xz: Digest64 = c64_xz.digest()
+    let d64_nvme: Digest64 = c64_nvme.digest()
+    let d16_x: Digest16 = c16_x.digest()
+    let d8_a: Digest8 = c8_a.digest()
+
+    let pos: u64 = 0u64
+    while pos < len {
+        let step: u64 = t.pick(300u64) + 1u64
+        let end: u64 = if pos + step > len { len } else { pos + step }
+        let chunk: [u8] = data[pos..end]
+        d32_ieee.update(chunk)
+        d32_c.update(chunk)
+        d64_xz.update(chunk)
+        d64_nvme.update(chunk)
+        d16_x.update(chunk)
+        d8_a.update(chunk)
+        pos = end
+    }
+
+    assert d32_ieee.finalize() == c32_ieee.checksum(data)
+    assert d32_c.finalize() == c32_c.checksum(data)
+    assert d64_xz.finalize() == c64_xz.checksum(data)
+    assert d64_nvme.finalize() == c64_nvme.checksum(data)
+    assert d16_x.finalize() == c16_x.checksum(data)
+    assert d8_a.finalize() == c8_a.checksum(data)
+}
+
+test "fuzz_adversarial_widths_zero_traps" (seed: u64, mut t: std.Tape) {
+    let _ = seed
+    // Even invalid widths (0, 255) clamped internally must NEVER trap
+    let w: u8 = t.pick(256u64).to_u8()
+    let refin: bool = t.pick(2u64) == 1u64
+    let refout: bool = t.pick(2u64) == 1u64
+    let data: Vec<u8> = draw_bytes(mut t, 24u64)
+
+    let a8: Algorithm8 = Algorithm8 { width: w, poly: t.pick(256u64).to_u8(), init: t.pick(256u64).to_u8(), refin: refin, refout: refout, xorout: t.pick(256u64).to_u8(), check: 0u8, residue: 0u8 }
+    let a16: Algorithm16 = Algorithm16 { width: w, poly: t.pick(65536u64).to_u16(), init: t.pick(65536u64).to_u16(), refin: refin, refout: refout, xorout: t.pick(65536u64).to_u16(), check: 0u16, residue: 0u16 }
+    let a32: Algorithm32 = Algorithm32 { width: w, poly: t.pick(65536u64).to_u32(), init: t.pick(65536u64).to_u32(), refin: refin, refout: refout, xorout: t.pick(65536u64).to_u32(), check: 0u32, residue: 0u32 }
+    let a64: Algorithm64 = Algorithm64 { width: w, poly: t.pick(65536u64), init: t.pick(65536u64), refin: refin, refout: refout, xorout: t.pick(65536u64), check: 0u64, residue: 0u64 }
+
+    let c8: Crc8 = Crc8.new(a8)
+    let c16: Crc16 = Crc16.new(a16)
+    let c32: Crc32 = Crc32.new(a32)
+    let c64: Crc64 = Crc64.new(a64)
+
+    let _ = c8.checksum(data)
+    let _ = c16.checksum(data)
+    let _ = c32.checksum(data)
+    let _ = c64.checksum(data)
+    let _ = c8.combine(0u8, 0u8, data.len())
+    let _ = c16.combine(0u16, 0u16, data.len())
+    let _ = c32.combine(0u32, 0u32, data.len())
+    let _ = c64.combine(0u64, 0u64, data.len())
+    assert true
+}

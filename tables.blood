@@ -1,0 +1,431 @@
+/// Compile-time (`const`) slicing-by-16, slicing-by-8, byte-wise lookup table
+/// generators and compact GF(2) 256-byte lane-shift tables for 4-way parallel
+/// CRC execution.
+///
+/// Precomputes static slicing-by-16 + 4-way lane-shift tables for the 10
+/// hottest CRC polynomial/reflection configurations (accelerating 24+ RevEng
+/// catalog algorithms automatically via `(width, poly, refin)` dispatch):
+/// - CRC-32: `CRC_32_ISO_HDLC` (IEEE / JAMCRC), `CRC_32_ISCSI` (Castagnoli)
+/// - CRC-64: `CRC_64_XZ`, `CRC_64_ECMA_182` (also `CRC_64_WE`), `CRC_64_NVME`
+/// - CRC-16: `CRC_16_IBM_SDLC` (also KERMIT/MCRF4XX/RIELLO/ISO-14443-3-A/TMS37157),
+///   `CRC_16_MODBUS` (also ARC/MAXIM-DOW/USB), `CRC_16_XMODEM` (also IBM-3740/GENIBUS/GSM/SPI-FUJITSU)
+/// - CRC-8: `CRC_8_SMBUS` (also I-432-1), `CRC_8_AUTOSAR` (also OPENSAFETY)
+namespace crc_catalog
+
+// ---------------------------------------------------------------------------
+// Fast-Path Algorithm IDs (Dispatched by `(width, poly, refin)`)
+// ---------------------------------------------------------------------------
+
+priv const FAST_NONE: u8 = 0u8
+
+priv const FAST8_SMBUS: u8 = 1u8
+priv const FAST8_AUTOSAR: u8 = 2u8
+
+priv const FAST16_IBM_SDLC: u8 = 1u8
+priv const FAST16_MODBUS: u8 = 2u8
+priv const FAST16_XMODEM: u8 = 3u8
+
+priv const FAST32_ISO_HDLC: u8 = 1u8
+priv const FAST32_ISCSI: u8 = 2u8
+
+priv const FAST64_XZ: u8 = 1u8
+priv const FAST64_ECMA_182: u8 = 2u8
+priv const FAST64_NVME: u8 = 3u8
+
+@inline(always)
+priv fn fast_id8(alg: Algorithm8) -> u8 {
+    if alg.width == 8u8 && !alg.refin {
+        if alg.poly == 0x07u8 { return FAST8_SMBUS }
+        if alg.poly == 0x2fu8 { return FAST8_AUTOSAR }
+    }
+    FAST_NONE
+}
+
+@inline(always)
+priv fn fast_id16(alg: Algorithm16) -> u8 {
+    if alg.width == 16u8 {
+        if alg.refin {
+            if alg.poly == 0x1021u16 { return FAST16_IBM_SDLC }
+            if alg.poly == 0x8005u16 { return FAST16_MODBUS }
+        } else if alg.poly == 0x1021u16 {
+            return FAST16_XMODEM
+        }
+    }
+    FAST_NONE
+}
+
+@inline(always)
+priv fn fast_id32(alg: Algorithm32) -> u8 {
+    if alg.width == 32u8 && alg.refin {
+        if alg.poly == 0x04c1_1db7u32 { return FAST32_ISO_HDLC }
+        if alg.poly == 0x1edc_6f41u32 { return FAST32_ISCSI }
+    }
+    FAST_NONE
+}
+
+@inline(always)
+priv fn fast_id64(alg: Algorithm64) -> u8 {
+    if alg.width == 64u8 {
+        if alg.refin {
+            if alg.poly == 0x42f0_e1eb_a9ea_3693u64 { return FAST64_XZ }
+            if alg.poly == 0xad93_d235_94c9_3659u64 { return FAST64_NVME }
+        } else if alg.poly == 0x42f0_e1eb_a9ea_3693u64 {
+            return FAST64_ECMA_182
+        }
+    }
+    FAST_NONE
+}
+
+// ---------------------------------------------------------------------------
+// Generic Table Builders (Lane-0, Slicing-by-8, Slicing-by-16)
+// ---------------------------------------------------------------------------
+
+/// Build a single 256-entry byte lookup table for an `Algorithm8` configuration.
+@overflow(wrap)
+pub fn make_table8_1(width: u8, poly: u8, refin: bool) -> [u8; 256] {
+    let epoly: u8 = effective_poly8(width, poly, refin)
+    let base: [u8; 256] = [0u8; 256]
+    for i in 0u64..256u64 {
+        base[i] = crc8_byte_bits(epoly, refin, i.to_u8())
+    }
+    base
+}
+
+/// Build an 8-lane (slicing-by-8) lookup table for any 1..=8-bit CRC.
+@overflow(wrap)
+pub fn make_table8_8(width: u8, poly: u8, refin: bool) -> [[u8; 256]; 8] {
+    let all: [[u8; 256]; 8] = [[0u8; 256]; 8]
+    let base: [u8; 256] = make_table8_1(width, poly, refin)
+    all[0u64] = base
+    for k in 1u64..8u64 {
+        let prev_row: [u8; 256] = all[k - 1u64]
+        let row: [u8; 256] = [0u8; 256]
+        for i in 0u64..256u64 {
+            row[i] = base[prev_row[i].to_u64()]
+        }
+        all[k] = row
+    }
+    all
+}
+
+/// Build a 16-lane (slicing-by-16) lookup table for any 1..=8-bit CRC.
+@overflow(wrap)
+pub fn make_table8_16(width: u8, poly: u8, refin: bool) -> [[u8; 256]; 16] {
+    let all: [[u8; 256]; 16] = [[0u8; 256]; 16]
+    let base: [u8; 256] = make_table8_1(width, poly, refin)
+    all[0u64] = base
+    for k in 1u64..16u64 {
+        let prev_row: [u8; 256] = all[k - 1u64]
+        let row: [u8; 256] = [0u8; 256]
+        for i in 0u64..256u64 {
+            row[i] = base[prev_row[i].to_u64()]
+        }
+        all[k] = row
+    }
+    all
+}
+
+/// Build a single 256-entry byte lookup table for an `Algorithm16` configuration.
+@overflow(wrap)
+pub fn make_table16_1(width: u8, poly: u16, refin: bool) -> [u16; 256] {
+    let epoly: u16 = effective_poly16(width, poly, refin)
+    let base: [u16; 256] = [0u16; 256]
+    for i in 0u64..256u64 {
+        base[i] = crc16_byte_bits(epoly, refin, i.to_u16())
+    }
+    base
+}
+
+/// Build an 8-lane (slicing-by-8) lookup table for any 1..=16-bit CRC.
+@overflow(wrap)
+pub fn make_table16_8(width: u8, poly: u16, refin: bool) -> [[u16; 256]; 8] {
+    let all: [[u16; 256]; 8] = [[0u16; 256]; 8]
+    let base: [u16; 256] = make_table16_1(width, poly, refin)
+    all[0u64] = base
+    for k in 1u64..8u64 {
+        let prev_row: [u16; 256] = all[k - 1u64]
+        let row: [u16; 256] = [0u16; 256]
+        if refin {
+            for i in 0u64..256u64 {
+                let p: u16 = prev_row[i]
+                row[i] = (p >> 8u16) ^ base[(p & 0xFFu16).to_u64()]
+            }
+        } else {
+            for i in 0u64..256u64 {
+                let p: u16 = prev_row[i]
+                row[i] = (p << 8u16) ^ base[((p >> 8u16) & 0xFFu16).to_u64()]
+            }
+        }
+        all[k] = row
+    }
+    all
+}
+
+/// Build a 16-lane (slicing-by-16) lookup table for any 1..=16-bit CRC.
+@overflow(wrap)
+pub fn make_table16_16(width: u8, poly: u16, refin: bool) -> [[u16; 256]; 16] {
+    let all: [[u16; 256]; 16] = [[0u16; 256]; 16]
+    let base: [u16; 256] = make_table16_1(width, poly, refin)
+    all[0u64] = base
+    for k in 1u64..16u64 {
+        let prev_row: [u16; 256] = all[k - 1u64]
+        let row: [u16; 256] = [0u16; 256]
+        if refin {
+            for i in 0u64..256u64 {
+                let p: u16 = prev_row[i]
+                row[i] = (p >> 8u16) ^ base[(p & 0xFFu16).to_u64()]
+            }
+        } else {
+            for i in 0u64..256u64 {
+                let p: u16 = prev_row[i]
+                row[i] = (p << 8u16) ^ base[((p >> 8u16) & 0xFFu16).to_u64()]
+            }
+        }
+        all[k] = row
+    }
+    all
+}
+
+/// Build a single 256-entry byte lookup table for an `Algorithm32` configuration.
+@overflow(wrap)
+pub fn make_table32_1(width: u8, poly: u32, refin: bool) -> [u32; 256] {
+    let epoly: u32 = effective_poly32(width, poly, refin)
+    let base: [u32; 256] = [0u32; 256]
+    for i in 0u64..256u64 {
+        base[i] = crc32_byte_bits(epoly, refin, i.to_u32())
+    }
+    base
+}
+
+/// Build an 8-lane (slicing-by-8) lookup table for any 1..=32-bit CRC.
+@overflow(wrap)
+pub fn make_table32_8(width: u8, poly: u32, refin: bool) -> [[u32; 256]; 8] {
+    let all: [[u32; 256]; 8] = [[0u32; 256]; 8]
+    let base: [u32; 256] = make_table32_1(width, poly, refin)
+    all[0u64] = base
+    for k in 1u64..8u64 {
+        let prev_row: [u32; 256] = all[k - 1u64]
+        let row: [u32; 256] = [0u32; 256]
+        if refin {
+            for i in 0u64..256u64 {
+                let p: u32 = prev_row[i]
+                row[i] = (p >> 8u32) ^ base[(p & 0xFFu32).to_u64()]
+            }
+        } else {
+            for i in 0u64..256u64 {
+                let p: u32 = prev_row[i]
+                row[i] = (p << 8u32) ^ base[((p >> 24u32) & 0xFFu32).to_u64()]
+            }
+        }
+        all[k] = row
+    }
+    all
+}
+
+/// Build a 16-lane (slicing-by-16) lookup table for any 1..=32-bit CRC.
+@overflow(wrap)
+pub fn make_table32_16(width: u8, poly: u32, refin: bool) -> [[u32; 256]; 16] {
+    let all: [[u32; 256]; 16] = [[0u32; 256]; 16]
+    let base: [u32; 256] = make_table32_1(width, poly, refin)
+    all[0u64] = base
+    for k in 1u64..16u64 {
+        let prev_row: [u32; 256] = all[k - 1u64]
+        let row: [u32; 256] = [0u32; 256]
+        if refin {
+            for i in 0u64..256u64 {
+                let p: u32 = prev_row[i]
+                row[i] = (p >> 8u32) ^ base[(p & 0xFFu32).to_u64()]
+            }
+        } else {
+            for i in 0u64..256u64 {
+                let p: u32 = prev_row[i]
+                row[i] = (p << 8u32) ^ base[((p >> 24u32) & 0xFFu32).to_u64()]
+            }
+        }
+        all[k] = row
+    }
+    all
+}
+
+/// Build a single 256-entry byte lookup table for an `Algorithm64` configuration.
+@overflow(wrap)
+pub fn make_table64_1(width: u8, poly: u64, refin: bool) -> [u64; 256] {
+    let epoly: u64 = effective_poly64(width, poly, refin)
+    let base: [u64; 256] = [0u64; 256]
+    for i in 0u64..256u64 {
+        base[i] = crc64_byte_bits(epoly, refin, i)
+    }
+    base
+}
+
+/// Build an 8-lane (slicing-by-8) lookup table for any 1..=64-bit CRC.
+@overflow(wrap)
+pub fn make_table64_8(width: u8, poly: u64, refin: bool) -> [[u64; 256]; 8] {
+    let all: [[u64; 256]; 8] = [[0u64; 256]; 8]
+    let base: [u64; 256] = make_table64_1(width, poly, refin)
+    all[0u64] = base
+    for k in 1u64..8u64 {
+        let prev_row: [u64; 256] = all[k - 1u64]
+        let row: [u64; 256] = [0u64; 256]
+        if refin {
+            for i in 0u64..256u64 {
+                let p: u64 = prev_row[i]
+                row[i] = (p >> 8u64) ^ base[p & 0xFFu64]
+            }
+        } else {
+            for i in 0u64..256u64 {
+                let p: u64 = prev_row[i]
+                row[i] = (p << 8u64) ^ base[(p >> 56u64) & 0xFFu64]
+            }
+        }
+        all[k] = row
+    }
+    all
+}
+
+/// Build a 16-lane (slicing-by-16) lookup table for any 1..=64-bit CRC.
+@overflow(wrap)
+pub fn make_table64_16(width: u8, poly: u64, refin: bool) -> [[u64; 256]; 16] {
+    let all: [[u64; 256]; 16] = [[0u64; 256]; 16]
+    let base: [u64; 256] = make_table64_1(width, poly, refin)
+    all[0u64] = base
+    for k in 1u64..16u64 {
+        let prev_row: [u64; 256] = all[k - 1u64]
+        let row: [u64; 256] = [0u64; 256]
+        if refin {
+            for i in 0u64..256u64 {
+                let p: u64 = prev_row[i]
+                row[i] = (p >> 8u64) ^ base[p & 0xFFu64]
+            }
+        } else {
+            for i in 0u64..256u64 {
+                let p: u64 = prev_row[i]
+                row[i] = (p << 8u64) ^ base[(p >> 56u64) & 0xFFu64]
+            }
+        }
+        all[k] = row
+    }
+    all
+}
+
+// ---------------------------------------------------------------------------
+// Compile-Time GF(2) 256-Byte Lane Shift Tables (M^2048, 2^11 = 2048 bits)
+// ---------------------------------------------------------------------------
+
+@overflow(wrap)
+priv fn make_shift8_256(width: u8, poly: u8, refin: bool) -> [u8; 256] {
+    let m: [u8; 8] = gf2_bit_shift_mat8(width, poly, refin)
+    for _ in 0u64..11u64 {
+        m = gf2_square8(m)
+    }
+    let t: [u8; 256] = [0u8; 256]
+    for b in 0u64..8u64 {
+        let bit: u64 = 1u64 << b
+        let col: u8 = m[b]
+        for v in 0u64..bit {
+            t[v | bit] = t[v] ^ col
+        }
+    }
+    t
+}
+
+@overflow(wrap)
+priv fn make_shift16_256(width: u8, poly: u16, refin: bool) -> [[u16; 16]; 4] {
+    let m: [u16; 16] = gf2_bit_shift_mat16(width, poly, refin)
+    for _ in 0u64..11u64 {
+        m = gf2_square16(m)
+    }
+    let tbl: [[u16; 16]; 4] = [[0u16; 16]; 4]
+    for k in 0u64..4u64 {
+        let t: [u16; 16] = [0u16; 16]
+        for b in 0u64..4u64 {
+            let bit: u64 = 1u64 << b
+            let col: u16 = m[k * 4u64 + b]
+            for v in 0u64..bit {
+                t[v | bit] = t[v] ^ col
+            }
+        }
+        tbl[k] = t
+    }
+    tbl
+}
+
+@overflow(wrap)
+priv fn make_shift32_256(width: u8, poly: u32, refin: bool) -> [[u32; 16]; 8] {
+    let m: [u32; 32] = gf2_bit_shift_mat32(width, poly, refin)
+    for _ in 0u64..11u64 {
+        m = gf2_square32(m)
+    }
+    let tbl: [[u32; 16]; 8] = [[0u32; 16]; 8]
+    for k in 0u64..8u64 {
+        let t: [u32; 16] = [0u32; 16]
+        for b in 0u64..4u64 {
+            let bit: u64 = 1u64 << b
+            let col: u32 = m[k * 4u64 + b]
+            for v in 0u64..bit {
+                t[v | bit] = t[v] ^ col
+            }
+        }
+        tbl[k] = t
+    }
+    tbl
+}
+
+@overflow(wrap)
+priv fn make_shift64_256(width: u8, poly: u64, refin: bool) -> [[u64; 16]; 16] {
+    let m: [u64; 64] = gf2_bit_shift_mat64(width, poly, refin)
+    for _ in 0u64..11u64 {
+        m = gf2_square64(m)
+    }
+    let tbl: [[u64; 16]; 16] = [[0u64; 16]; 16]
+    for k in 0u64..16u64 {
+        let t: [u64; 16] = [0u64; 16]
+        for b in 0u64..4u64 {
+            let bit: u64 = 1u64 << b
+            let col: u64 = m[k * 4u64 + b]
+            for v in 0u64..bit {
+                t[v | bit] = t[v] ^ col
+            }
+        }
+        tbl[k] = t
+    }
+    tbl
+}
+
+// ---------------------------------------------------------------------------
+// Precomputed Compile-Time Slicing-by-16 & 4-Way Shift Tables
+// ---------------------------------------------------------------------------
+
+// Hot CRC-8
+priv const T16_CRC8_SMBUS: [[u8; 256]; 16] = make_table8_16(8u8, 0x07u8, false)
+priv const S256_CRC8_SMBUS: [u8; 256] = make_shift8_256(8u8, 0x07u8, false)
+
+priv const T16_CRC8_AUTOSAR: [[u8; 256]; 16] = make_table8_16(8u8, 0x2fu8, false)
+priv const S256_CRC8_AUTOSAR: [u8; 256] = make_shift8_256(8u8, 0x2fu8, false)
+
+// Hot CRC-16
+priv const T16_CRC16_IBM_SDLC: [[u16; 256]; 16] = make_table16_16(16u8, 0x1021u16, true)
+priv const S256_CRC16_IBM_SDLC: [[u16; 16]; 4] = make_shift16_256(16u8, 0x1021u16, true)
+
+priv const T16_CRC16_MODBUS: [[u16; 256]; 16] = make_table16_16(16u8, 0x8005u16, true)
+priv const S256_CRC16_MODBUS: [[u16; 16]; 4] = make_shift16_256(16u8, 0x8005u16, true)
+
+priv const T16_CRC16_XMODEM: [[u16; 256]; 16] = make_table16_16(16u8, 0x1021u16, false)
+priv const S256_CRC16_XMODEM: [[u16; 16]; 4] = make_shift16_256(16u8, 0x1021u16, false)
+
+// Hot CRC-32
+priv const T16_CRC32_ISO_HDLC: [[u32; 256]; 16] = make_table32_16(32u8, 0x04c1_1db7u32, true)
+priv const S256_CRC32_ISO_HDLC: [[u32; 16]; 8] = make_shift32_256(32u8, 0x04c1_1db7u32, true)
+
+priv const T16_CRC32_ISCSI: [[u32; 256]; 16] = make_table32_16(32u8, 0x1edc_6f41u32, true)
+priv const S256_CRC32_ISCSI: [[u32; 16]; 8] = make_shift32_256(32u8, 0x1edc_6f41u32, true)
+
+// Hot CRC-64
+priv const T16_CRC64_XZ: [[u64; 256]; 16] = make_table64_16(64u8, 0x42f0_e1eb_a9ea_3693u64, true)
+priv const S256_CRC64_XZ: [[u64; 16]; 16] = make_shift64_256(64u8, 0x42f0_e1eb_a9ea_3693u64, true)
+
+priv const T16_CRC64_ECMA_182: [[u64; 256]; 16] = make_table64_16(64u8, 0x42f0_e1eb_a9ea_3693u64, false)
+priv const S256_CRC64_ECMA_182: [[u64; 16]; 16] = make_shift64_256(64u8, 0x42f0_e1eb_a9ea_3693u64, false)
+
+priv const T16_CRC64_NVME: [[u64; 256]; 16] = make_table64_16(64u8, 0xad93_d235_94c9_3659u64, true)
+priv const S256_CRC64_NVME: [[u64; 16]; 16] = make_shift64_256(64u8, 0xad93_d235_94c9_3659u64, true)

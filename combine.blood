@@ -1,0 +1,386 @@
+/// General GF(2) polynomial matrix-doubling CRC combiners (`combine8`,
+/// `combine16`, `combine32`, `combine64`) and compile-time GF(2) shift-table
+/// builders for 4-way parallel lane combining.
+///
+/// Works for EVERY Rocksoft / RevEng algorithm of arbitrary width `1..=64`,
+/// all four `(refin, refout)` reflection combinations, and arbitrary `init`
+/// and `xorout` values, with zero heap allocations (`O(log len2)` matrix
+/// squarings on stack arrays).
+namespace crc_catalog
+
+// ---------------------------------------------------------------------------
+// GF(2) Matrix Operations — 8-bit
+// ---------------------------------------------------------------------------
+
+@inline(always)
+@overflow(wrap)
+priv fn gf2_mul_vec8(mat: [u8; 8], vec: u8) -> u8 {
+    let sum: u8 = 0u8
+    let v: u8 = vec
+    for i in 0u64..8u64 {
+        if v == 0u8 {
+            break
+        }
+        if (v & 1u8) != 0u8 {
+            sum ^= mat[i]
+        }
+        v >>= 1u8
+    }
+    sum
+}
+
+@overflow(wrap)
+priv fn gf2_square8(mat: [u8; 8]) -> [u8; 8] {
+    let out: [u8; 8] = [0u8; 8]
+    for i in 0u64..8u64 {
+        out[i] = gf2_mul_vec8(mat, mat[i])
+    }
+    out
+}
+
+@overflow(wrap)
+priv fn gf2_bit_shift_mat8(width: u8, poly: u8, refin: bool) -> [u8; 8] {
+    let cw: u8 = clamp_width8(width)
+    let epoly: u8 = effective_poly8(cw, poly, refin)
+    let m: [u8; 8] = [0u8; 8]
+    if refin {
+        m[0u64] = epoly
+        let limit: u64 = cw.to_u64()
+        let i: u64 = 1u64
+        while i < limit {
+            m[i] = 1u8 << (i - 1u64).to_u8()
+            i += 1u64
+        }
+    } else {
+        let start: u64 = (8u8 - cw).to_u64()
+        let i: u64 = start
+        while i < 7u64 {
+            m[i] = 1u8 << (i + 1u64).to_u8()
+            i += 1u64
+        }
+        m[7u64] = epoly
+    }
+    m
+}
+
+@overflow(wrap)
+priv fn zero_shift8(alg: Algorithm8, reg_in: u8, len2: u64) -> u8 {
+    if len2 == 0u64 || reg_in == 0u8 {
+        return reg_in
+    }
+    let m: [u8; 8] = gf2_bit_shift_mat8(alg.width, alg.poly, alg.refin)
+    // Square 3 times: M^1 -> M^2 -> M^4 -> M^8 (1 zero byte = 8 zero bits).
+    m = gf2_square8(m)
+    m = gf2_square8(m)
+    m = gf2_square8(m)
+    let v: u8 = reg_in
+    let rem: u64 = len2
+    while rem > 0u64 {
+        if (rem & 1u64) != 0u64 {
+            v = gf2_mul_vec8(m, v)
+        }
+        rem >>= 1u64
+        if rem == 0u64 {
+            break
+        }
+        m = gf2_square8(m)
+    }
+    v
+}
+
+/// Combine two CRC-8 (or 1..=8-bit) checksums `crc1 = crc(a)` and
+/// `crc2 = crc(b)` where `len2 = b.len()`, yielding `crc(a || b)` in
+/// `O(log len2)` time with zero heap allocations.
+@overflow(wrap)
+pub fn combine8(alg: Algorithm8, crc1: u8, crc2: u8, len2: u64) -> u8 {
+    if len2 == 0u64 {
+        return crc1
+    }
+    let s_init: u8 = init_reg8(alg, alg.init)
+    let r1: u8 = unfinalize_reg8(alg, crc1)
+    let r2: u8 = unfinalize_reg8(alg, crc2)
+    let shifted: u8 = zero_shift8(alg, r1 ^ s_init, len2)
+    finalize_reg8(alg, r2 ^ shifted)
+}
+
+// ---------------------------------------------------------------------------
+// GF(2) Matrix Operations — 16-bit
+// ---------------------------------------------------------------------------
+
+@inline(always)
+@overflow(wrap)
+priv fn gf2_mul_vec16(mat: [u16; 16], vec: u16) -> u16 {
+    let sum: u16 = 0u16
+    let v: u16 = vec
+    for i in 0u64..16u64 {
+        if v == 0u16 {
+            break
+        }
+        if (v & 1u16) != 0u16 {
+            sum ^= mat[i]
+        }
+        v >>= 1u16
+    }
+    sum
+}
+
+@overflow(wrap)
+priv fn gf2_square16(mat: [u16; 16]) -> [u16; 16] {
+    let out: [u16; 16] = [0u16; 16]
+    for i in 0u64..16u64 {
+        out[i] = gf2_mul_vec16(mat, mat[i])
+    }
+    out
+}
+
+@overflow(wrap)
+priv fn gf2_bit_shift_mat16(width: u8, poly: u16, refin: bool) -> [u16; 16] {
+    let cw: u8 = clamp_width16(width)
+    let epoly: u16 = effective_poly16(cw, poly, refin)
+    let m: [u16; 16] = [0u16; 16]
+    if refin {
+        m[0u64] = epoly
+        let limit: u64 = cw.to_u64()
+        let i: u64 = 1u64
+        while i < limit {
+            m[i] = 1u16 << (i - 1u64).to_u16()
+            i += 1u64
+        }
+    } else {
+        let start: u64 = (16u8 - cw).to_u64()
+        let i: u64 = start
+        while i < 15u64 {
+            m[i] = 1u16 << (i + 1u64).to_u16()
+            i += 1u64
+        }
+        m[15u64] = epoly
+    }
+    m
+}
+
+@overflow(wrap)
+priv fn zero_shift16(alg: Algorithm16, reg_in: u16, len2: u64) -> u16 {
+    if len2 == 0u64 || reg_in == 0u16 {
+        return reg_in
+    }
+    let m: [u16; 16] = gf2_bit_shift_mat16(alg.width, alg.poly, alg.refin)
+    m = gf2_square16(m)
+    m = gf2_square16(m)
+    m = gf2_square16(m)
+    let v: u16 = reg_in
+    let rem: u64 = len2
+    while rem > 0u64 {
+        if (rem & 1u64) != 0u64 {
+            v = gf2_mul_vec16(m, v)
+        }
+        rem >>= 1u64
+        if rem == 0u64 {
+            break
+        }
+        m = gf2_square16(m)
+    }
+    v
+}
+
+/// Combine two CRC-16 (or 1..=16-bit) checksums `crc1 = crc(a)` and
+/// `crc2 = crc(b)` where `len2 = b.len()`, yielding `crc(a || b)` in
+/// `O(log len2)` time with zero heap allocations.
+@overflow(wrap)
+pub fn combine16(alg: Algorithm16, crc1: u16, crc2: u16, len2: u64) -> u16 {
+    if len2 == 0u64 {
+        return crc1
+    }
+    let s_init: u16 = init_reg16(alg, alg.init)
+    let r1: u16 = unfinalize_reg16(alg, crc1)
+    let r2: u16 = unfinalize_reg16(alg, crc2)
+    let shifted: u16 = zero_shift16(alg, r1 ^ s_init, len2)
+    finalize_reg16(alg, r2 ^ shifted)
+}
+
+// ---------------------------------------------------------------------------
+// GF(2) Matrix Operations — 32-bit
+// ---------------------------------------------------------------------------
+
+@inline(always)
+@overflow(wrap)
+priv fn gf2_mul_vec32(mat: [u32; 32], vec: u32) -> u32 {
+    let sum: u32 = 0u32
+    let v: u32 = vec
+    for i in 0u64..32u64 {
+        if v == 0u32 {
+            break
+        }
+        if (v & 1u32) != 0u32 {
+            sum ^= mat[i]
+        }
+        v >>= 1u32
+    }
+    sum
+}
+
+@overflow(wrap)
+priv fn gf2_square32(mat: [u32; 32]) -> [u32; 32] {
+    let out: [u32; 32] = [0u32; 32]
+    for i in 0u64..32u64 {
+        out[i] = gf2_mul_vec32(mat, mat[i])
+    }
+    out
+}
+
+@overflow(wrap)
+priv fn gf2_bit_shift_mat32(width: u8, poly: u32, refin: bool) -> [u32; 32] {
+    let cw: u8 = clamp_width32(width)
+    let epoly: u32 = effective_poly32(cw, poly, refin)
+    let m: [u32; 32] = [0u32; 32]
+    if refin {
+        m[0u64] = epoly
+        let limit: u64 = cw.to_u64()
+        let i: u64 = 1u64
+        while i < limit {
+            m[i] = 1u32 << (i - 1u64).to_u32()
+            i += 1u64
+        }
+    } else {
+        let start: u64 = (32u8 - cw).to_u64()
+        let i: u64 = start
+        while i < 31u64 {
+            m[i] = 1u32 << (i + 1u64).to_u32()
+            i += 1u64
+        }
+        m[31u64] = epoly
+    }
+    m
+}
+
+@overflow(wrap)
+priv fn zero_shift32(alg: Algorithm32, reg_in: u32, len2: u64) -> u32 {
+    if len2 == 0u64 || reg_in == 0u32 {
+        return reg_in
+    }
+    let m: [u32; 32] = gf2_bit_shift_mat32(alg.width, alg.poly, alg.refin)
+    m = gf2_square32(m)
+    m = gf2_square32(m)
+    m = gf2_square32(m)
+    let v: u32 = reg_in
+    let rem: u64 = len2
+    while rem > 0u64 {
+        if (rem & 1u64) != 0u64 {
+            v = gf2_mul_vec32(m, v)
+        }
+        rem >>= 1u64
+        if rem == 0u64 {
+            break
+        }
+        m = gf2_square32(m)
+    }
+    v
+}
+
+/// Combine two CRC-32 (or 1..=32-bit) checksums `crc1 = crc(a)` and
+/// `crc2 = crc(b)` where `len2 = b.len()`, yielding `crc(a || b)` in
+/// `O(log len2)` time with zero heap allocations.
+@overflow(wrap)
+pub fn combine32(alg: Algorithm32, crc1: u32, crc2: u32, len2: u64) -> u32 {
+    if len2 == 0u64 {
+        return crc1
+    }
+    let s_init: u32 = init_reg32(alg, alg.init)
+    let r1: u32 = unfinalize_reg32(alg, crc1)
+    let r2: u32 = unfinalize_reg32(alg, crc2)
+    let shifted: u32 = zero_shift32(alg, r1 ^ s_init, len2)
+    finalize_reg32(alg, r2 ^ shifted)
+}
+
+// ---------------------------------------------------------------------------
+// GF(2) Matrix Operations — 64-bit
+// ---------------------------------------------------------------------------
+
+@inline(always)
+@overflow(wrap)
+priv fn gf2_mul_vec64(mat: [u64; 64], vec: u64) -> u64 {
+    let sum: u64 = 0u64
+    let v: u64 = vec
+    for i in 0u64..64u64 {
+        if v == 0u64 {
+            break
+        }
+        if (v & 1u64) != 0u64 {
+            sum ^= mat[i]
+        }
+        v >>= 1u64
+    }
+    sum
+}
+
+@overflow(wrap)
+priv fn gf2_square64(mat: [u64; 64]) -> [u64; 64] {
+    let out: [u64; 64] = [0u64; 64]
+    for i in 0u64..64u64 {
+        out[i] = gf2_mul_vec64(mat, mat[i])
+    }
+    out
+}
+
+@overflow(wrap)
+priv fn gf2_bit_shift_mat64(width: u8, poly: u64, refin: bool) -> [u64; 64] {
+    let cw: u8 = clamp_width64(width)
+    let epoly: u64 = effective_poly64(cw, poly, refin)
+    let m: [u64; 64] = [0u64; 64]
+    if refin {
+        m[0u64] = epoly
+        let limit: u64 = cw.to_u64()
+        let i: u64 = 1u64
+        while i < limit {
+            m[i] = 1u64 << (i - 1u64)
+            i += 1u64
+        }
+    } else {
+        let start: u64 = (64u8 - cw).to_u64()
+        let i: u64 = start
+        while i < 63u64 {
+            m[i] = 1u64 << (i + 1u64)
+            i += 1u64
+        }
+        m[63u64] = epoly
+    }
+    m
+}
+
+@overflow(wrap)
+priv fn zero_shift64(alg: Algorithm64, reg_in: u64, len2: u64) -> u64 {
+    if len2 == 0u64 || reg_in == 0u64 {
+        return reg_in
+    }
+    let m: [u64; 64] = gf2_bit_shift_mat64(alg.width, alg.poly, alg.refin)
+    m = gf2_square64(m)
+    m = gf2_square64(m)
+    m = gf2_square64(m)
+    let v: u64 = reg_in
+    let rem: u64 = len2
+    while rem > 0u64 {
+        if (rem & 1u64) != 0u64 {
+            v = gf2_mul_vec64(m, v)
+        }
+        rem >>= 1u64
+        if rem == 0u64 {
+            break
+        }
+        m = gf2_square64(m)
+    }
+    v
+}
+
+/// Combine two CRC-64 (or 1..=64-bit) checksums `crc1 = crc(a)` and
+/// `crc2 = crc(b)` where `len2 = b.len()`, yielding `crc(a || b)` in
+/// `O(log len2)` time with zero heap allocations.
+@overflow(wrap)
+pub fn combine64(alg: Algorithm64, crc1: u64, crc2: u64, len2: u64) -> u64 {
+    if len2 == 0u64 {
+        return crc1
+    }
+    let s_init: u64 = init_reg64(alg, alg.init)
+    let r1: u64 = unfinalize_reg64(alg, crc1)
+    let r2: u64 = unfinalize_reg64(alg, crc2)
+    let shifted: u64 = zero_shift64(alg, r1 ^ s_init, len2)
+    finalize_reg64(alg, r2 ^ shifted)
+}

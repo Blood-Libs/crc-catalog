@@ -1,0 +1,446 @@
+/// High-speed zero-allocation CRC-64 (widths `1..=64`) engine: `Crc64`,
+/// streaming `Digest64`, precomputed slicing-by-16 + 4-way parallel paths,
+/// dynamic slicing-by-8 custom path, and `NoTable` bitwise path.
+namespace crc_catalog
+
+// ---------------------------------------------------------------------------
+// Low-Level Slicing-by-8 / Slicing-by-16 / 4-Way Parallel Kernels
+// ---------------------------------------------------------------------------
+
+@inline(always)
+@overflow(wrap)
+priv fn shift64_256(tbl: [[u64; 16]; 16], c: u64) -> u64 {
+    (((tbl[0u64][c & 0xFu64] ^ tbl[1u64][(c >> 4u64) & 0xFu64])
+        ^ (tbl[2u64][(c >> 8u64) & 0xFu64] ^ tbl[3u64][(c >> 12u64) & 0xFu64]))
+        ^ ((tbl[4u64][(c >> 16u64) & 0xFu64] ^ tbl[5u64][(c >> 20u64) & 0xFu64])
+            ^ (tbl[6u64][(c >> 24u64) & 0xFu64] ^ tbl[7u64][(c >> 28u64) & 0xFu64])))
+        ^ (((tbl[8u64][(c >> 32u64) & 0xFu64] ^ tbl[9u64][(c >> 36u64) & 0xFu64])
+            ^ (tbl[10u64][(c >> 40u64) & 0xFu64] ^ tbl[11u64][(c >> 44u64) & 0xFu64]))
+            ^ ((tbl[12u64][(c >> 48u64) & 0xFu64] ^ tbl[13u64][(c >> 52u64) & 0xFu64])
+                ^ (tbl[14u64][(c >> 56u64) & 0xFu64] ^ tbl[15u64][c >> 60u64])))
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn crc64_step8_t16_ref(t: [[u64; 256]; 16], c: u64, d: [u8], i: u64) -> u64
+    requires i <= d.len && 8u64 <= d.len - i
+{
+    let w: u64 = std.bytes.load_u64_le(d, i) ^ c
+    ((t[7u64][w & 0xFFu64] ^ t[6u64][(w >> 8u64) & 0xFFu64])
+        ^ (t[5u64][(w >> 16u64) & 0xFFu64] ^ t[4u64][(w >> 24u64) & 0xFFu64]))
+        ^ ((t[3u64][(w >> 32u64) & 0xFFu64] ^ t[2u64][(w >> 40u64) & 0xFFu64])
+            ^ (t[1u64][(w >> 48u64) & 0xFFu64] ^ t[0u64][w >> 56u64]))
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn crc64_step8_t16_noref(t: [[u64; 256]; 16], c: u64, d: [u8], i: u64) -> u64
+    requires i <= d.len && 8u64 <= d.len - i
+{
+    let w: u64 = std.bytes.load_u64_le(d, i) ^ c.swap_bytes()
+    ((t[7u64][w & 0xFFu64] ^ t[6u64][(w >> 8u64) & 0xFFu64])
+        ^ (t[5u64][(w >> 16u64) & 0xFFu64] ^ t[4u64][(w >> 24u64) & 0xFFu64]))
+        ^ ((t[3u64][(w >> 32u64) & 0xFFu64] ^ t[2u64][(w >> 40u64) & 0xFFu64])
+            ^ (t[1u64][(w >> 48u64) & 0xFFu64] ^ t[0u64][w >> 56u64]))
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn crc64_step16_t16_ref(t: [[u64; 256]; 16], c: u64, d: [u8], i: u64) -> u64
+    requires i <= d.len && 16u64 <= d.len - i
+{
+    let lo: u64 = std.bytes.load_u64_le(d, i) ^ c
+    let hi: u64 = std.bytes.load_u64_le(d, i + 8u64)
+    (((t[15u64][lo & 0xFFu64] ^ t[14u64][(lo >> 8u64) & 0xFFu64])
+        ^ (t[13u64][(lo >> 16u64) & 0xFFu64] ^ t[12u64][(lo >> 24u64) & 0xFFu64]))
+        ^ ((t[11u64][(lo >> 32u64) & 0xFFu64] ^ t[10u64][(lo >> 40u64) & 0xFFu64])
+            ^ (t[9u64][(lo >> 48u64) & 0xFFu64] ^ t[8u64][lo >> 56u64])))
+        ^ (((t[7u64][hi & 0xFFu64] ^ t[6u64][(hi >> 8u64) & 0xFFu64])
+            ^ (t[5u64][(hi >> 16u64) & 0xFFu64] ^ t[4u64][(hi >> 24u64) & 0xFFu64]))
+            ^ ((t[3u64][(hi >> 32u64) & 0xFFu64] ^ t[2u64][(hi >> 40u64) & 0xFFu64])
+                ^ (t[1u64][(hi >> 48u64) & 0xFFu64] ^ t[0u64][hi >> 56u64])))
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn crc64_step16_t16_noref(t: [[u64; 256]; 16], c: u64, d: [u8], i: u64) -> u64
+    requires i <= d.len && 16u64 <= d.len - i
+{
+    let lo: u64 = std.bytes.load_u64_le(d, i) ^ c.swap_bytes()
+    let hi: u64 = std.bytes.load_u64_le(d, i + 8u64)
+    (((t[15u64][lo & 0xFFu64] ^ t[14u64][(lo >> 8u64) & 0xFFu64])
+        ^ (t[13u64][(lo >> 16u64) & 0xFFu64] ^ t[12u64][(lo >> 24u64) & 0xFFu64]))
+        ^ ((t[11u64][(lo >> 32u64) & 0xFFu64] ^ t[10u64][(lo >> 40u64) & 0xFFu64])
+            ^ (t[9u64][(lo >> 48u64) & 0xFFu64] ^ t[8u64][lo >> 56u64])))
+        ^ (((t[7u64][hi & 0xFFu64] ^ t[6u64][(hi >> 8u64) & 0xFFu64])
+            ^ (t[5u64][(hi >> 16u64) & 0xFFu64] ^ t[4u64][(hi >> 24u64) & 0xFFu64]))
+            ^ ((t[3u64][(hi >> 32u64) & 0xFFu64] ^ t[2u64][(hi >> 40u64) & 0xFFu64])
+                ^ (t[1u64][(hi >> 48u64) & 0xFFu64] ^ t[0u64][hi >> 56u64])))
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn crc64_4x256_ref(t: [[u64; 256]; 16], s: [[u64; 16]; 16], c0_in: u64, d: [u8], at: u64) -> u64
+    requires at <= d.len && 1024u64 <= d.len - at
+{
+    let s0: [u8] = d[at..at + 256u64]
+    let s1: [u8] = d[at + 256u64..at + 512u64]
+    let s2: [u8] = d[at + 512u64..at + 768u64]
+    let s3: [u8] = d[at + 768u64..at + 1024u64]
+    let c0: u64 = c0_in
+    let c1: u64 = 0u64
+    let c2: u64 = 0u64
+    let c3: u64 = 0u64
+    let k: u64 = 0u64
+    while k < 256u64 {
+        c0 = crc64_step8_t16_ref(t, c0, s0, k)
+        c1 = crc64_step8_t16_ref(t, c1, s1, k)
+        c2 = crc64_step8_t16_ref(t, c2, s2, k)
+        c3 = crc64_step8_t16_ref(t, c3, s3, k)
+        k += 8u64
+    }
+    let r1: u64 = c1 ^ shift64_256(s, c0)
+    let r2: u64 = c2 ^ shift64_256(s, r1)
+    c3 ^ shift64_256(s, r2)
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn crc64_4x256_noref(t: [[u64; 256]; 16], s: [[u64; 16]; 16], c0_in: u64, d: [u8], at: u64) -> u64
+    requires at <= d.len && 1024u64 <= d.len - at
+{
+    let s0: [u8] = d[at..at + 256u64]
+    let s1: [u8] = d[at + 256u64..at + 512u64]
+    let s2: [u8] = d[at + 512u64..at + 768u64]
+    let s3: [u8] = d[at + 768u64..at + 1024u64]
+    let c0: u64 = c0_in
+    let c1: u64 = 0u64
+    let c2: u64 = 0u64
+    let c3: u64 = 0u64
+    let k: u64 = 0u64
+    while k < 256u64 {
+        c0 = crc64_step8_t16_noref(t, c0, s0, k)
+        c1 = crc64_step8_t16_noref(t, c1, s1, k)
+        c2 = crc64_step8_t16_noref(t, c2, s2, k)
+        c3 = crc64_step8_t16_noref(t, c3, s3, k)
+        k += 8u64
+    }
+    let r1: u64 = c1 ^ shift64_256(s, c0)
+    let r2: u64 = c2 ^ shift64_256(s, r1)
+    c3 ^ shift64_256(s, r2)
+}
+
+@overflow(wrap)
+priv fn update64_t16_ref(t: [[u64; 256]; 16], s: [[u64; 16]; 16], crc_in: u64, bytes: [u8]) -> u64 {
+    let c: u64 = crc_in
+    let n: u64 = bytes.len()
+    let i: u64 = 0u64
+    while n - i >= 1024u64 {
+        c = crc64_4x256_ref(t, s, c, bytes, i)
+        i += 1024u64
+    }
+    while n - i >= 16u64 {
+        c = crc64_step16_t16_ref(t, c, bytes, i)
+        i += 16u64
+    }
+    if n - i >= 8u64 {
+        c = crc64_step8_t16_ref(t, c, bytes, i)
+        i += 8u64
+    }
+    while i < n {
+        let idx: u64 = (c ^ bytes[i].to_u64()) & 0xFFu64
+        c = t[0u64][idx] ^ (c >> 8u64)
+        i += 1u64
+    }
+    c
+}
+
+@overflow(wrap)
+priv fn update64_t16_noref(t: [[u64; 256]; 16], s: [[u64; 16]; 16], crc_in: u64, bytes: [u8]) -> u64 {
+    let c: u64 = crc_in
+    let n: u64 = bytes.len()
+    let i: u64 = 0u64
+    while n - i >= 1024u64 {
+        c = crc64_4x256_noref(t, s, c, bytes, i)
+        i += 1024u64
+    }
+    while n - i >= 16u64 {
+        c = crc64_step16_t16_noref(t, c, bytes, i)
+        i += 16u64
+    }
+    if n - i >= 8u64 {
+        c = crc64_step8_t16_noref(t, c, bytes, i)
+        i += 8u64
+    }
+    while i < n {
+        let idx: u64 = ((c >> 56u64) ^ bytes[i].to_u64()) & 0xFFu64
+        c = t[0u64][idx] ^ (c << 8u64)
+        i += 1u64
+    }
+    c
+}
+
+@overflow(wrap)
+priv fn update64_slice8(t: [[u64; 256]; 8], refin: bool, crc_in: u64, bytes: [u8]) -> u64 {
+    let c: u64 = crc_in
+    let n: u64 = bytes.len()
+    let i: u64 = 0u64
+    if refin {
+        while n - i >= 8u64 {
+            let w: u64 = std.bytes.load_u64_le(bytes, i) ^ c
+            c = ((t[7u64][w & 0xFFu64] ^ t[6u64][(w >> 8u64) & 0xFFu64])
+                ^ (t[5u64][(w >> 16u64) & 0xFFu64] ^ t[4u64][(w >> 24u64) & 0xFFu64]))
+                ^ ((t[3u64][(w >> 32u64) & 0xFFu64] ^ t[2u64][(w >> 40u64) & 0xFFu64])
+                    ^ (t[1u64][(w >> 48u64) & 0xFFu64] ^ t[0u64][w >> 56u64]))
+            i += 8u64
+        }
+        while i < n {
+            let idx: u64 = (c ^ bytes[i].to_u64()) & 0xFFu64
+            c = t[0u64][idx] ^ (c >> 8u64)
+            i += 1u64
+        }
+    } else {
+        while n - i >= 8u64 {
+            let w: u64 = std.bytes.load_u64_le(bytes, i) ^ c.swap_bytes()
+            c = ((t[7u64][w & 0xFFu64] ^ t[6u64][(w >> 8u64) & 0xFFu64])
+                ^ (t[5u64][(w >> 16u64) & 0xFFu64] ^ t[4u64][(w >> 24u64) & 0xFFu64]))
+                ^ ((t[3u64][(w >> 32u64) & 0xFFu64] ^ t[2u64][(w >> 40u64) & 0xFFu64])
+                    ^ (t[1u64][(w >> 48u64) & 0xFFu64] ^ t[0u64][w >> 56u64]))
+            i += 8u64
+        }
+        while i < n {
+            let idx: u64 = ((c >> 56u64) ^ bytes[i].to_u64()) & 0xFFu64
+            c = t[0u64][idx] ^ (c << 8u64)
+            i += 1u64
+        }
+    }
+    c
+}
+
+@overflow(wrap)
+priv fn update64_notable(alg: Algorithm64, crc_in: u64, bytes: [u8]) -> u64 {
+    let epoly: u64 = effective_poly64(alg.width, alg.poly, alg.refin)
+    let c: u64 = crc_in
+    let n: u64 = bytes.len()
+    let i: u64 = 0u64
+    if alg.refin {
+        while i < n {
+            let v: u64 = (c ^ bytes[i].to_u64()) & 0xFFu64
+            c = crc64_byte_bits(epoly, true, v) ^ (c >> 8u64)
+            i += 1u64
+        }
+    } else {
+        while i < n {
+            let v: u64 = ((c >> 56u64) ^ bytes[i].to_u64()) & 0xFFu64
+            c = crc64_byte_bits(epoly, false, v) ^ (c << 8u64)
+            i += 1u64
+        }
+    }
+    c
+}
+
+@overflow(wrap)
+priv fn update64_by_fast_id(fast_id: u8, alg: Algorithm64, crc_in: u64, bytes: [u8]) -> u64 {
+    if fast_id == FAST64_XZ {
+        return update64_t16_ref(T16_CRC64_XZ, S256_CRC64_XZ, crc_in, bytes)
+    }
+    if fast_id == FAST64_ECMA_182 {
+        return update64_t16_noref(T16_CRC64_ECMA_182, S256_CRC64_ECMA_182, crc_in, bytes)
+    }
+    if fast_id == FAST64_NVME {
+        return update64_t16_ref(T16_CRC64_NVME, S256_CRC64_NVME, crc_in, bytes)
+    }
+    if bytes.len() < 32u64 {
+        return update64_notable(alg, crc_in, bytes)
+    }
+    let t0: [u64; 256] = make_table64_1(alg.width, alg.poly, alg.refin)
+    let c: u64 = crc_in
+    let n: u64 = bytes.len()
+    let i: u64 = 0u64
+    if alg.refin {
+        while i < n {
+            let idx: u64 = (c ^ bytes[i].to_u64()) & 0xFFu64
+            c = t0[idx] ^ (c >> 8u64)
+            i += 1u64
+        }
+    } else {
+        while i < n {
+            let idx: u64 = ((c >> 56u64) ^ bytes[i].to_u64()) & 0xFFu64
+            c = t0[idx] ^ (c << 8u64)
+            i += 1u64
+        }
+    }
+    c
+}
+
+// ---------------------------------------------------------------------------
+// Public `Crc64` and Streaming `Digest64`
+// ---------------------------------------------------------------------------
+
+/// CRC-64 (widths `1..=64`) calculator with automatic precomputed slicing-by-16
+/// + 4-way parallel dispatch for hot algorithms (`CRC_64_XZ`, `CRC_64_ECMA_182`,
+/// `CRC_64_WE`, `CRC_64_NVME`) and dynamic slicing-by-8 tables for any custom
+/// algorithm. Zero heap allocations.
+pub struct Crc64 {
+    pub algorithm: Algorithm64,
+    priv fast_id: u8,
+    priv table: [[u64; 256]; 8],
+}
+
+/// Zero-allocation streaming CRC-64 digest (`@derive(Copy)`).
+@derive(Copy, Eq, Show)
+pub struct Digest64 {
+    priv algorithm: Algorithm64,
+    priv fast_id: u8,
+    priv value: u64,
+}
+
+/// Construct a `Crc64` calculator for `algorithm` (CTFE `const`-compatible).
+pub fn Crc64.new(algorithm: Algorithm64) -> Crc64 {
+    let fid: u8 = fast_id64(algorithm)
+    let tbl: [[u64; 256]; 8] = if fid != FAST_NONE {
+        [[0u64; 256]; 8]
+    } else {
+        make_table64_8(algorithm.width, algorithm.poly, algorithm.refin)
+    }
+    Crc64 { algorithm: algorithm, fast_id: fid, table: tbl }
+}
+
+/// Fallible constructor validating `1 <= algorithm.width <= 64`.
+pub fn Crc64.try_new(algorithm: Algorithm64) -> Crc64 fails { CrcError } {
+    if !algorithm.is_valid() {
+        fail .InvalidWidth { width: algorithm.width, max_width: 64u8 }
+    }
+    Crc64.new(algorithm)
+}
+
+/// Returns `true` if `c` uses a precomputed compile-time slicing-by-16 table.
+@inline(always)
+pub fn Crc64.is_precomputed(c: Crc64) -> bool {
+    c.fast_id != FAST_NONE
+}
+
+/// Compute the one-shot CRC checksum over `bytes`.
+@inline
+pub fn Crc64.checksum(c: Crc64, bytes: [u8]) -> u64 {
+    let raw: u64 = init_reg64(c.algorithm, c.algorithm.init)
+    let updated: u64 = if c.fast_id == FAST64_XZ {
+        update64_t16_ref(T16_CRC64_XZ, S256_CRC64_XZ, raw, bytes)
+    } else if c.fast_id == FAST64_ECMA_182 {
+        update64_t16_noref(T16_CRC64_ECMA_182, S256_CRC64_ECMA_182, raw, bytes)
+    } else if c.fast_id == FAST64_NVME {
+        update64_t16_ref(T16_CRC64_NVME, S256_CRC64_NVME, raw, bytes)
+    } else {
+        update64_slice8(c.table, c.algorithm.refin, raw, bytes)
+    }
+    finalize_reg64(c.algorithm, updated)
+}
+
+/// Start a streaming `Digest64` initialized with `c.algorithm.init`.
+@inline(always)
+pub fn Crc64.digest(c: Crc64) -> Digest64 {
+    c.digest_with_initial(c.algorithm.init)
+}
+
+/// Start a streaming `Digest64` initialized with a custom `initial` value.
+@inline(always)
+pub fn Crc64.digest_with_initial(c: Crc64, initial: u64) -> Digest64 {
+    Digest64 {
+        algorithm: c.algorithm,
+        fast_id: c.fast_id,
+        value: init_reg64(c.algorithm, initial),
+    }
+}
+
+/// Combine two checksums `crc1 = c.checksum(a)` and `crc2 = c.checksum(b)`
+/// where `len2 = b.len()`.
+@inline
+pub fn Crc64.combine(c: Crc64, crc1: u64, crc2: u64, len2: u64) -> u64 {
+    combine64(c.algorithm, crc1, crc2, len2)
+}
+
+/// Return the lane-0 256-entry byte lookup table for `c`.
+pub fn Crc64.table0(c: Crc64) -> [u64; 256] {
+    if c.fast_id == FAST64_XZ {
+        return T16_CRC64_XZ[0u64]
+    }
+    if c.fast_id == FAST64_ECMA_182 {
+        return T16_CRC64_ECMA_182[0u64]
+    }
+    if c.fast_id == FAST64_NVME {
+        return T16_CRC64_NVME[0u64]
+    }
+    c.table[0u64]
+}
+
+/// Feed `bytes` into `d` (zero heap allocations).
+@inline
+pub fn Digest64.update(mut d: Digest64, bytes: [u8]) {
+    d.value = update64_by_fast_id(d.fast_id, d.algorithm, d.value, bytes)
+}
+
+/// Feed `bytes` into `d` using `c`'s prebuilt table.
+@inline
+pub fn Digest64.update_with(mut d: Digest64, c: Crc64, bytes: [u8]) {
+    if c.fast_id == FAST64_XZ {
+        d.value = update64_t16_ref(T16_CRC64_XZ, S256_CRC64_XZ, d.value, bytes)
+    } else if c.fast_id == FAST64_ECMA_182 {
+        d.value = update64_t16_noref(T16_CRC64_ECMA_182, S256_CRC64_ECMA_182, d.value, bytes)
+    } else if c.fast_id == FAST64_NVME {
+        d.value = update64_t16_ref(T16_CRC64_NVME, S256_CRC64_NVME, d.value, bytes)
+    } else {
+        d.value = update64_slice8(c.table, c.algorithm.refin, d.value, bytes)
+    }
+}
+
+/// Finalize `d` without mutating `d`.
+@inline(always)
+pub fn Digest64.finalize(d: Digest64) -> u64 {
+    finalize_reg64(d.algorithm, d.value)
+}
+
+/// Reset `d` back to `d.algorithm.init`.
+@inline(always)
+pub fn Digest64.reset(mut d: Digest64) {
+    d.value = init_reg64(d.algorithm, d.algorithm.init)
+}
+
+/// Reset `d` to a custom initial value.
+@inline(always)
+pub fn Digest64.reset_with_initial(mut d: Digest64, initial: u64) {
+    d.value = init_reg64(d.algorithm, initial)
+}
+
+/// Inspect the `Algorithm64` associated with `d`.
+@inline(always)
+pub fn Digest64.algorithm(d: Digest64) -> Algorithm64 {
+    d.algorithm
+}
+
+// ---------------------------------------------------------------------------
+// Direct One-Shot & NoTable Convenience Helpers
+// ---------------------------------------------------------------------------
+
+/// Compute a CRC-64 without any lookup table (exact parity with `crc::NoTable`).
+pub fn checksum64_notable(alg: Algorithm64, bytes: [u8]) -> u64 {
+    let raw: u64 = init_reg64(alg, alg.init)
+    finalize_reg64(alg, update64_notable(alg, raw, bytes))
+}
+
+/// Direct one-shot `CRC-64/XZ` using precomputed slicing-by-16 + 4-way parallel.
+@inline
+pub fn crc64_xz(bytes: [u8]) -> u64 {
+    update64_t16_ref(T16_CRC64_XZ, S256_CRC64_XZ, 0xFFFF_FFFF_FFFF_FFFFu64, bytes) ^ 0xFFFF_FFFF_FFFF_FFFFu64
+}
+
+/// Direct one-shot `CRC-64/ECMA-182` using precomputed slicing-by-16 + 4-way parallel.
+@inline
+pub fn crc64_ecma_182(bytes: [u8]) -> u64 {
+    update64_t16_noref(T16_CRC64_ECMA_182, S256_CRC64_ECMA_182, 0x0000_0000_0000_0000u64, bytes)
+}
+
+/// Direct one-shot `CRC-64/NVME` using precomputed slicing-by-16 + 4-way parallel.
+@inline
+pub fn crc64_nvme(bytes: [u8]) -> u64 {
+    update64_t16_ref(T16_CRC64_NVME, S256_CRC64_NVME, 0xFFFF_FFFF_FFFF_FFFFu64, bytes) ^ 0xFFFF_FFFF_FFFF_FFFFu64
+}

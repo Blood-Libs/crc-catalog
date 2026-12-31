@@ -1,0 +1,309 @@
+/// High-speed zero-allocation CRC-8 (widths `1..=8`) engine: `Crc8`, streaming
+/// `Digest8`, precomputed slicing-by-16 + 4-way parallel paths, dynamic
+/// slicing-by-8 custom path, and `NoTable` bitwise path.
+namespace crc_catalog
+
+// ---------------------------------------------------------------------------
+// Low-Level Slicing-by-8 / Slicing-by-16 / 4-Way Parallel Kernels
+// ---------------------------------------------------------------------------
+
+@inline(always)
+@overflow(wrap)
+priv fn crc8_step8_t16(t: [[u8; 256]; 16], c: u8, d: [u8], i: u64) -> u8
+    requires i <= d.len && 8u64 <= d.len - i
+{
+    let w: u64 = std.bytes.load_u64_le(d, i) ^ c.to_u64()
+    ((t[7u64][w & 0xFFu64] ^ t[6u64][(w >> 8u64) & 0xFFu64])
+        ^ (t[5u64][(w >> 16u64) & 0xFFu64] ^ t[4u64][(w >> 24u64) & 0xFFu64]))
+        ^ ((t[3u64][(w >> 32u64) & 0xFFu64] ^ t[2u64][(w >> 40u64) & 0xFFu64])
+            ^ (t[1u64][(w >> 48u64) & 0xFFu64] ^ t[0u64][w >> 56u64]))
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn crc8_step16_t16(t: [[u8; 256]; 16], c: u8, d: [u8], i: u64) -> u8
+    requires i <= d.len && 16u64 <= d.len - i
+{
+    let lo: u64 = std.bytes.load_u64_le(d, i) ^ c.to_u64()
+    let hi: u64 = std.bytes.load_u64_le(d, i + 8u64)
+    (((t[15u64][lo & 0xFFu64] ^ t[14u64][(lo >> 8u64) & 0xFFu64])
+        ^ (t[13u64][(lo >> 16u64) & 0xFFu64] ^ t[12u64][(lo >> 24u64) & 0xFFu64]))
+        ^ ((t[11u64][(lo >> 32u64) & 0xFFu64] ^ t[10u64][(lo >> 40u64) & 0xFFu64])
+            ^ (t[9u64][(lo >> 48u64) & 0xFFu64] ^ t[8u64][lo >> 56u64])))
+        ^ (((t[7u64][hi & 0xFFu64] ^ t[6u64][(hi >> 8u64) & 0xFFu64])
+            ^ (t[5u64][(hi >> 16u64) & 0xFFu64] ^ t[4u64][(hi >> 24u64) & 0xFFu64]))
+            ^ ((t[3u64][(hi >> 32u64) & 0xFFu64] ^ t[2u64][(hi >> 40u64) & 0xFFu64])
+                ^ (t[1u64][(hi >> 48u64) & 0xFFu64] ^ t[0u64][hi >> 56u64])))
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn crc8_4x256_t16(t: [[u8; 256]; 16], s: [u8; 256], c0_in: u8, d: [u8], at: u64) -> u8
+    requires at <= d.len && 1024u64 <= d.len - at
+{
+    let s0: [u8] = d[at..at + 256u64]
+    let s1: [u8] = d[at + 256u64..at + 512u64]
+    let s2: [u8] = d[at + 512u64..at + 768u64]
+    let s3: [u8] = d[at + 768u64..at + 1024u64]
+    let c0: u8 = c0_in
+    let c1: u8 = 0u8
+    let c2: u8 = 0u8
+    let c3: u8 = 0u8
+    let k: u64 = 0u64
+    while k < 256u64 {
+        c0 = crc8_step8_t16(t, c0, s0, k)
+        c1 = crc8_step8_t16(t, c1, s1, k)
+        c2 = crc8_step8_t16(t, c2, s2, k)
+        c3 = crc8_step8_t16(t, c3, s3, k)
+        k += 8u64
+    }
+    let r1: u8 = c1 ^ s[c0.to_u64()]
+    let r2: u8 = c2 ^ s[r1.to_u64()]
+    c3 ^ s[r2.to_u64()]
+}
+
+@overflow(wrap)
+priv fn update8_t16_fast(t: [[u8; 256]; 16], s: [u8; 256], crc_in: u8, bytes: [u8]) -> u8 {
+    let c: u8 = crc_in
+    let n: u64 = bytes.len()
+    let i: u64 = 0u64
+    while n - i >= 1024u64 {
+        c = crc8_4x256_t16(t, s, c, bytes, i)
+        i += 1024u64
+    }
+    while n - i >= 16u64 {
+        c = crc8_step16_t16(t, c, bytes, i)
+        i += 16u64
+    }
+    if n - i >= 8u64 {
+        c = crc8_step8_t16(t, c, bytes, i)
+        i += 8u64
+    }
+    while i < n {
+        c = t[0u64][(c ^ bytes[i]).to_u64()]
+        i += 1u64
+    }
+    c
+}
+
+@overflow(wrap)
+priv fn update8_slice8(t: [[u8; 256]; 8], crc_in: u8, bytes: [u8]) -> u8 {
+    let c: u8 = crc_in
+    let n: u64 = bytes.len()
+    let i: u64 = 0u64
+    while n - i >= 8u64 {
+        let w: u64 = std.bytes.load_u64_le(bytes, i) ^ c.to_u64()
+        c = ((t[7u64][w & 0xFFu64] ^ t[6u64][(w >> 8u64) & 0xFFu64])
+            ^ (t[5u64][(w >> 16u64) & 0xFFu64] ^ t[4u64][(w >> 24u64) & 0xFFu64]))
+            ^ ((t[3u64][(w >> 32u64) & 0xFFu64] ^ t[2u64][(w >> 40u64) & 0xFFu64])
+                ^ (t[1u64][(w >> 48u64) & 0xFFu64] ^ t[0u64][w >> 56u64]))
+        i += 8u64
+    }
+    while i < n {
+        c = t[0u64][(c ^ bytes[i]).to_u64()]
+        i += 1u64
+    }
+    c
+}
+
+@overflow(wrap)
+priv fn update8_notable(alg: Algorithm8, crc_in: u8, bytes: [u8]) -> u8 {
+    let epoly: u8 = effective_poly8(alg.width, alg.poly, alg.refin)
+    let c: u8 = crc_in
+    let n: u64 = bytes.len()
+    let i: u64 = 0u64
+    while i < n {
+        c = crc8_byte_bits(epoly, alg.refin, c ^ bytes[i])
+        i += 1u64
+    }
+    c
+}
+
+@overflow(wrap)
+priv fn update8_by_fast_id(fast_id: u8, alg: Algorithm8, crc_in: u8, bytes: [u8]) -> u8 {
+    if fast_id == FAST8_SMBUS {
+        return update8_t16_fast(T16_CRC8_SMBUS, S256_CRC8_SMBUS, crc_in, bytes)
+    }
+    if fast_id == FAST8_AUTOSAR {
+        return update8_t16_fast(T16_CRC8_AUTOSAR, S256_CRC8_AUTOSAR, crc_in, bytes)
+    }
+    if bytes.len() < 32u64 {
+        return update8_notable(alg, crc_in, bytes)
+    }
+    let t0: [u8; 256] = make_table8_1(alg.width, alg.poly, alg.refin)
+    let c: u8 = crc_in
+    let n: u64 = bytes.len()
+    let i: u64 = 0u64
+    while i < n {
+        c = t0[(c ^ bytes[i]).to_u64()]
+        i += 1u64
+    }
+    c
+}
+
+// ---------------------------------------------------------------------------
+// Public `Crc8` and Streaming `Digest8`
+// ---------------------------------------------------------------------------
+
+/// CRC-8 (widths `1..=8`) calculator with automatic precomputed slicing-by-16
+/// + 4-way parallel dispatch for hot algorithms and dynamic slicing-by-8 tables
+/// for any custom algorithm. Zero heap allocations.
+pub struct Crc8 {
+    pub algorithm: Algorithm8,
+    priv fast_id: u8,
+    priv table: [[u8; 256]; 8],
+}
+
+/// Zero-allocation streaming CRC-8 digest (`@derive(Copy)`, 16 bytes).
+@derive(Copy, Eq, Show)
+pub struct Digest8 {
+    priv algorithm: Algorithm8,
+    priv fast_id: u8,
+    priv value: u8,
+}
+
+/// Construct a `Crc8` calculator for `algorithm` (CTFE `const`-compatible).
+///
+/// Hot catalog configurations (`CRC_8_SMBUS`, `CRC_8_AUTOSAR`, and any
+/// algorithm sharing their `(width, poly, refin)`) dispatch directly to
+/// precomputed compile-time slicing-by-16 + 4-way tables; all other algorithms
+/// build a slicing-by-8 table inline with zero heap allocations.
+pub fn Crc8.new(algorithm: Algorithm8) -> Crc8 {
+    let fid: u8 = fast_id8(algorithm)
+    let tbl: [[u8; 256]; 8] = if fid != FAST_NONE {
+        [[0u8; 256]; 8]
+    } else {
+        make_table8_8(algorithm.width, algorithm.poly, algorithm.refin)
+    }
+    Crc8 { algorithm: algorithm, fast_id: fid, table: tbl }
+}
+
+/// Fallible constructor validating `1 <= algorithm.width <= 8`.
+pub fn Crc8.try_new(algorithm: Algorithm8) -> Crc8 fails { CrcError } {
+    if !algorithm.is_valid() {
+        fail .InvalidWidth { width: algorithm.width, max_width: 8u8 }
+    }
+    Crc8.new(algorithm)
+}
+
+/// Returns `true` if `c` uses a precomputed compile-time slicing-by-16 table.
+@inline(always)
+pub fn Crc8.is_precomputed(c: Crc8) -> bool {
+    c.fast_id != FAST_NONE
+}
+
+/// Compute the one-shot CRC checksum over `bytes`.
+@inline
+pub fn Crc8.checksum(c: Crc8, bytes: [u8]) -> u8 {
+    let raw: u8 = init_reg8(c.algorithm, c.algorithm.init)
+    let updated: u8 = if c.fast_id == FAST8_SMBUS {
+        update8_t16_fast(T16_CRC8_SMBUS, S256_CRC8_SMBUS, raw, bytes)
+    } else if c.fast_id == FAST8_AUTOSAR {
+        update8_t16_fast(T16_CRC8_AUTOSAR, S256_CRC8_AUTOSAR, raw, bytes)
+    } else {
+        update8_slice8(c.table, raw, bytes)
+    }
+    finalize_reg8(c.algorithm, updated)
+}
+
+/// Start a streaming `Digest8` initialized with `c.algorithm.init`.
+@inline(always)
+pub fn Crc8.digest(c: Crc8) -> Digest8 {
+    c.digest_with_initial(c.algorithm.init)
+}
+
+/// Start a streaming `Digest8` initialized with a custom `initial` value
+/// (subject to the algorithm's `refin` and `width` alignment, matching
+/// `crc 3.4.0`'s `digest_with_initial`).
+@inline(always)
+pub fn Crc8.digest_with_initial(c: Crc8, initial: u8) -> Digest8 {
+    Digest8 {
+        algorithm: c.algorithm,
+        fast_id: c.fast_id,
+        value: init_reg8(c.algorithm, initial),
+    }
+}
+
+/// Combine two checksums `crc1 = c.checksum(a)` and `crc2 = c.checksum(b)`
+/// where `len2 = b.len()`.
+@inline
+pub fn Crc8.combine(c: Crc8, crc1: u8, crc2: u8, len2: u64) -> u8 {
+    combine8(c.algorithm, crc1, crc2, len2)
+}
+
+/// Return the lane-0 256-entry byte lookup table for `c`.
+pub fn Crc8.table0(c: Crc8) -> [u8; 256] {
+    if c.fast_id == FAST8_SMBUS {
+        return T16_CRC8_SMBUS[0u64]
+    }
+    if c.fast_id == FAST8_AUTOSAR {
+        return T16_CRC8_AUTOSAR[0u64]
+    }
+    c.table[0u64]
+}
+
+/// Feed `bytes` into `d` (zero heap allocations; hot algorithms use precomputed
+/// slicing-by-16 + 4-way tables directly).
+@inline
+pub fn Digest8.update(mut d: Digest8, bytes: [u8]) {
+    d.value = update8_by_fast_id(d.fast_id, d.algorithm, d.value, bytes)
+}
+
+/// Feed `bytes` into `d` using `c`'s prebuilt table (slicing-by-16 + 4-way for
+/// hot algorithms, slicing-by-8 for custom algorithms, zero table rebuild).
+@inline
+pub fn Digest8.update_with(mut d: Digest8, c: Crc8, bytes: [u8]) {
+    if c.fast_id == FAST8_SMBUS {
+        d.value = update8_t16_fast(T16_CRC8_SMBUS, S256_CRC8_SMBUS, d.value, bytes)
+    } else if c.fast_id == FAST8_AUTOSAR {
+        d.value = update8_t16_fast(T16_CRC8_AUTOSAR, S256_CRC8_AUTOSAR, d.value, bytes)
+    } else {
+        d.value = update8_slice8(c.table, d.value, bytes)
+    }
+}
+
+/// Finalize `d` (applies optional reflection and `xorout`) without mutating `d`.
+@inline(always)
+pub fn Digest8.finalize(d: Digest8) -> u8 {
+    finalize_reg8(d.algorithm, d.value)
+}
+
+/// Reset `d` back to `d.algorithm.init`.
+@inline(always)
+pub fn Digest8.reset(mut d: Digest8) {
+    d.value = init_reg8(d.algorithm, d.algorithm.init)
+}
+
+/// Reset `d` to a custom initial value.
+@inline(always)
+pub fn Digest8.reset_with_initial(mut d: Digest8, initial: u8) {
+    d.value = init_reg8(d.algorithm, initial)
+}
+
+/// Inspect the `Algorithm8` associated with `d`.
+@inline(always)
+pub fn Digest8.algorithm(d: Digest8) -> Algorithm8 {
+    d.algorithm
+}
+
+// ---------------------------------------------------------------------------
+// Direct One-Shot & NoTable Convenience Helpers
+// ---------------------------------------------------------------------------
+
+/// Compute a CRC-8 without any lookup table (exact parity with `crc::NoTable`).
+pub fn checksum8_notable(alg: Algorithm8, bytes: [u8]) -> u8 {
+    let raw: u8 = init_reg8(alg, alg.init)
+    finalize_reg8(alg, update8_notable(alg, raw, bytes))
+}
+
+/// Direct one-shot `CRC-8/SMBUS` (precomputed slicing-by-16 + 4-way parallel).
+@inline
+pub fn crc8_smbus(bytes: [u8]) -> u8 {
+    update8_t16_fast(T16_CRC8_SMBUS, S256_CRC8_SMBUS, 0x00u8, bytes)
+}
+
+/// Direct one-shot `CRC-8/AUTOSAR` (precomputed slicing-by-16 + 4-way parallel).
+@inline
+pub fn crc8_autosar(bytes: [u8]) -> u8 {
+    update8_t16_fast(T16_CRC8_AUTOSAR, S256_CRC8_AUTOSAR, 0xFFu8, bytes) ^ 0xFFu8
+}

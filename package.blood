@@ -1,0 +1,21 @@
+/// Pure Blood complete RevEng CRC-8, CRC-16, CRC-32, and CRC-64 catalog and
+/// high-speed slicing-by-8 / slicing-by-16 / 4-way parallel streaming checksum
+/// engine (`crc_catalog`) with 100% semantic parity against `crc 3.4.0` +
+/// `crc-catalog 2.4.0`.
+///
+/// Includes all 111 official RevEng algorithms from `crc-catalog 2.4.0` (widths
+/// 3..=64) plus `CRC_64_NVME` (112 catalog algorithms total), arbitrary custom
+/// widths (`1..=64` bits), zero-allocation streaming `Digest8`/`Digest16`/
+/// `Digest32`/`Digest64`, precomputed compile-time slicing-by-16 and 4-way
+/// parallel tables for hot algorithms, dynamic slicing-by-8 builders for custom
+/// algorithms, tableless `NoTable` execution, and general GF(2) matrix-doubling
+/// `combine(crc1, crc2, len2)`.
+///
+/// Zero capabilities (`caps: []`), zero `unsafe`, zero external dependencies,
+/// freestanding `wasm32-unknown-unknown` compatible.
+Package {
+    name: "crc_catalog"
+    version: "0.1.0"
+    src: "."
+    caps: []
+}
